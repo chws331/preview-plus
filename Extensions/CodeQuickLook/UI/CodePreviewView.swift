@@ -17,8 +17,27 @@ final class CodePreviewView: NSView {
     private let copyButton = NSButton()
 
     private let scrollView = NSScrollView()
-    private let textView = FocusSafeTextView()
+    private let textView: FocusSafeTextView = CodePreviewView.makeTextView()
     private var lineNumberRuler: LineNumberRulerView?
+
+    private static func makeTextView() -> FocusSafeTextView {
+        let textStorage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        textStorage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(
+            containerSize: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        )
+        layoutManager.addTextContainer(textContainer)
+        return FocusSafeTextView(frame: .zero, textContainer: textContainer)
+    }
+
+    private var availableDocumentSize: NSSize {
+        let bounds = scrollView.contentView.bounds
+        let insets = scrollView.contentView.contentInsets
+        let width = max(200, bounds.width - insets.left - insets.right)
+        let height = max(1, bounds.height - insets.top - insets.bottom)
+        return NSSize(width: width, height: height)
+    }
 
     private var currentSource = ""
     private var currentDescriptor = CodeLanguageCatalog.descriptor(forLanguageID: "text")
@@ -172,35 +191,52 @@ final class CodePreviewView: NSView {
             ? NSLocalizedString("Wrap: On", comment: "Word wrap enabled")
             : NSLocalizedString("Wrap: Off", comment: "Word wrap disabled")
 
+        scrollView.hasVerticalRuler = showsLineNumbers
+        scrollView.rulersVisible = showsLineNumbers
+
+        let available = availableDocumentSize
         if wrapsLines {
             textView.isHorizontallyResizable = false
+            textView.autoresizingMask = [.width]
+            textView.minSize = available
             textView.textContainer?.widthTracksTextView = true
+            textView.frame.size.width = available.width
             textView.textContainer?.containerSize = NSSize(
-                width: max(200, scrollView.contentSize.width),
+                width: available.width,
                 height: .greatestFiniteMagnitude
             )
-            textView.frame.size.width = scrollView.contentSize.width
         } else {
             textView.isHorizontallyResizable = true
+            textView.autoresizingMask = []
+            textView.minSize = available
             textView.textContainer?.widthTracksTextView = false
             textView.textContainer?.containerSize = NSSize(
                 width: CGFloat.greatestFiniteMagnitude,
-                height: .greatestFiniteMagnitude
+                height: CGFloat.greatestFiniteMagnitude
             )
         }
 
-        scrollView.rulersVisible = showsLineNumbers
-        scrollView.hasVerticalRuler = showsLineNumbers
+        textView.sizeToFit()
         lineNumberRuler?.needsDisplay = true
     }
 
     override func layout() {
         super.layout()
+        let available = availableDocumentSize
+        if textView.minSize != available {
+            textView.minSize = available
+        }
         if wrapsLines {
-            textView.textContainer?.containerSize = NSSize(
-                width: max(200, scrollView.contentSize.width),
-                height: .greatestFiniteMagnitude
-            )
+            if abs(textView.frame.width - available.width) > 0.5 {
+                textView.frame.size.width = available.width
+                textView.textContainer?.containerSize = NSSize(
+                    width: available.width,
+                    height: .greatestFiniteMagnitude
+                )
+                textView.sizeToFit()
+            }
+        } else if textView.frame.width < available.width || textView.frame.height < available.height {
+            textView.sizeToFit()
         }
         lineNumberRuler?.needsDisplay = true
     }

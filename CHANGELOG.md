@@ -2,6 +2,15 @@
 
 All notable changes to **Preview Plus** will be documented in this file.
 
+## [0.0.2] – 2026-11-30
+
+### Fixed
+- **Source Code Quick Look (`CodeQuickLook`):** Clipped `LineNumberRulerView` to its gutter bounds (`clipsToBounds = true` and `bounds.intersection(rect)`) so macOS 14+ unclipped dirty-rect drawing no longer paints over the header bar and Swift/source code body.
+- **Source Code Quick Look (`CodeQuickLook`):** Initialized `FocusSafeTextView` directly with TextKit 1 (`NSTextStorage` + `NSLayoutManager` + `NSTextContainer`) to avoid mid-draw TextKit 2 → TextKit 1 teardown, and fixed word-wrap layout sizing so wrapped code never collapses to zero width.
+- **Source Code Quick Look (`CodeQuickLook`):** Fixed off-by-one header line count for files ending with a trailing newline (`\n`).
+- **PreviewCore (`TruncationBannerView`):** Lowered internal `28pt` height constraint priority to `.defaultHigh` and enabled `clipsToBounds` to eliminate Auto Layout constraint conflicts when the banner is collapsed.
+- **Host App (`Preview Plus.app`):** Implemented `QLPreviewPanelController` on `AppDelegate` and `SamplePreviewController` for proper in-app Spacebar sample preview control.
+
 ## [0.0.1] – 2026-11-30 – Initial Quick Look Release
 
 ### Added

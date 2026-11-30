@@ -62,4 +62,80 @@ struct CodeSyntaxHighlighterTests {
         )
         #expect(logResult.lineCount == 2)
     }
+
+    @Test("Handles trailing newlines in line count and highlights Swift tokens")
+    func trailingNewlineLineCountAndSwiftTokens() {
+        let palette = ThemeColorsSetting().resolvedPalette(for: .light)
+        let swift = CodeLanguageCatalog.descriptor(forLanguageID: "swift")
+
+        let trailingNewline = CodeSyntaxHighlighter.highlight(
+            source: "let x = 1\nprint(x)\n",
+            descriptor: swift,
+            palette: palette,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        #expect(trailingNewline.lineCount == 2)
+
+        let singleNewline = CodeSyntaxHighlighter.highlight(
+            source: "\n",
+            descriptor: swift,
+            palette: palette,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        #expect(singleNewline.lineCount == 1)
+
+        let empty = CodeSyntaxHighlighter.highlight(
+            source: "",
+            descriptor: swift,
+            palette: palette,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        #expect(empty.lineCount == 1)
+
+        let sample = """
+        // Comment
+        struct Sample: Sendable {
+            let name: String = "Preview Plus"
+        }
+        """
+        let highlighted = CodeSyntaxHighlighter.highlight(
+            source: sample,
+            descriptor: swift,
+            palette: palette,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let nsString = highlighted.attributedString.string as NSString
+        let commentColor = highlighted.attributedString.attribute(
+            .foregroundColor,
+            at: nsString.range(of: "// Comment").location,
+            effectiveRange: nil
+        ) as? NSColor
+        let keywordColor = highlighted.attributedString.attribute(
+            .foregroundColor,
+            at: nsString.range(of: "struct").location,
+            effectiveRange: nil
+        ) as? NSColor
+        let typeColor = highlighted.attributedString.attribute(
+            .foregroundColor,
+            at: nsString.range(of: "String").location,
+            effectiveRange: nil
+        ) as? NSColor
+        let stringColor = highlighted.attributedString.attribute(
+            .foregroundColor,
+            at: nsString.range(of: "\"Preview Plus\"").location,
+            effectiveRange: nil
+        ) as? NSColor
+
+        #expect(commentColor != nil)
+        #expect(keywordColor != nil)
+        #expect(typeColor != nil)
+        #expect(stringColor != nil)
+        #expect(keywordColor != palette.text)
+        #expect(typeColor != keywordColor)
+        #expect(stringColor != commentColor)
+    }
 }

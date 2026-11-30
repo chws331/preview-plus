@@ -94,18 +94,33 @@ final class SamplePreviewController: NSObject, QLPreviewPanelDataSource, QLPrevi
         SamplePreviewItem.all.first { $0.id == selectedID } ?? SamplePreviewItem.all[0]
     }
 
+    func beginControl(of panel: QLPreviewPanel) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    func endControl(of panel: QLPreviewPanel) {
+        if panel.dataSource === self {
+            panel.dataSource = nil
+        }
+        if panel.delegate === self {
+            panel.delegate = nil
+        }
+    }
+
     func preview(_ item: SamplePreviewItem) {
         selectedID = item.id
         guard let url = item.url else { return }
         activeURL = url
 
         guard let panel = QLPreviewPanel.shared() else { return }
-        panel.dataSource = self
-        panel.delegate = self
         if panel.isVisible {
+            panel.updateController()
             panel.reloadData()
         } else {
             panel.makeKeyAndOrderFront(nil)
+            panel.updateController()
+            panel.reloadData()
         }
     }
 

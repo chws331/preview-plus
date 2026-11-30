@@ -8,6 +8,11 @@ if [[ ! -d "$APP_PATH" ]]; then
     exit 1
 fi
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VERSION_CONFIG="$SCRIPT_DIR/../Version.xcconfig"
+EXPECTED_VER=$(grep "^MARKETING_VERSION" "$VERSION_CONFIG" | sed -E 's/^[A-Z_]+ *= *//')
+EXPECTED_BUILD=$(grep "^CURRENT_PROJECT_VERSION" "$VERSION_CONFIG" | sed -E 's/^[A-Z_]+ *= *//')
+
 echo "=== Preview Plus Bundle Audit ==="
 echo "Bundle: $APP_PATH"
 
@@ -84,8 +89,8 @@ if /usr/libexec/PlistBuddy -c "Print :SUFeedURL" "$HOST_PLIST" >/dev/null 2>&1; 
 fi
 APP_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$HOST_PLIST")
 APP_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$HOST_PLIST")
-if [[ "$APP_VER" != "0.0.1" || "$APP_BUILD" != "1" ]]; then
-    echo "FAIL: Expected version 0.0.1 (1), got $APP_VER ($APP_BUILD)" >&2
+if [[ "$APP_VER" != "$EXPECTED_VER" || "$APP_BUILD" != "$EXPECTED_BUILD" ]]; then
+    echo "FAIL: Expected version $EXPECTED_VER ($EXPECTED_BUILD), got $APP_VER ($APP_BUILD)" >&2
     exit 1
 fi
 echo "PASS: Host Info.plist clean, version $APP_VER ($APP_BUILD)"
@@ -99,7 +104,7 @@ for ext in ArchiveFolderQuickLook MarkdownQuickLook CodeQuickLook DataQuickLook;
     fi
     EXT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
     EXT_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST")
-    if [[ "$EXT_VER" != "0.0.1" || "$EXT_BUILD" != "1" ]]; then
+    if [[ "$EXT_VER" != "$EXPECTED_VER" || "$EXT_BUILD" != "$EXPECTED_BUILD" ]]; then
         echo "FAIL: ${ext} version mismatch: $EXT_VER ($EXT_BUILD)" >&2
         exit 1
     fi

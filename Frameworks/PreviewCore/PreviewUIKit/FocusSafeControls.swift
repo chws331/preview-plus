@@ -153,6 +153,7 @@ public final class TruncationBannerView: NSView {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
+        clipsToBounds = true
         layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.11).cgColor
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -174,8 +175,11 @@ public final class TruncationBannerView: NSView {
         addSubview(messageLabel)
         addSubview(separator)
 
+        let preferredHeight = heightAnchor.constraint(equalToConstant: 28)
+        preferredHeight.priority = .defaultHigh
+
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 28),
+            preferredHeight,
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 13),

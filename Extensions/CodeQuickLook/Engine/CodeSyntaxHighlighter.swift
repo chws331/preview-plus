@@ -96,9 +96,15 @@ enum CodeSyntaxHighlighter {
             ]
         )
 
-        let lineCount = max(1, source.reduce(into: 1) { count, ch in
-            if ch == "\n" { count += 1 }
-        })
+        let lineCount: Int
+        if source.isEmpty {
+            lineCount = 1
+        } else {
+            let body = source.hasSuffix("\n") ? source.dropLast() : source[...]
+            lineCount = max(1, body.reduce(into: 1) { count, ch in
+                if ch == "\n" { count += 1 }
+            })
+        }
 
         guard !source.isEmpty else {
             return CodeHighlightResult(attributedString: output, lineCount: lineCount)

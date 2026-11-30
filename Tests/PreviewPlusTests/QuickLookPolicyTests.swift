@@ -35,4 +35,42 @@ struct QuickLookPolicyTests {
             modifierFlags: NSEvent.ModifierFlags.command.rawValue
         ) == nil)
     }
+
+    @Test("TextKit 1 FocusSafeTextView and collapsible TruncationBannerView policies hold")
+    @MainActor
+    func textKit1AndTruncationBannerLayout() {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(
+            containerSize: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        )
+        layoutManager.addTextContainer(container)
+
+        let textView = FocusSafeTextView(frame: .zero, textContainer: container)
+        #expect(textView.layoutManager === layoutManager)
+        #expect(textView.textLayoutManager == nil)
+        #expect(textView.acceptsFirstResponder == false)
+
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let banner = TruncationBannerView(frame: .zero)
+        #expect(banner.clipsToBounds == true)
+
+        let preferredHeight = banner.constraints.first {
+            $0.firstAttribute == .height && $0.constant == 28
+        }
+        #expect(preferredHeight != nil)
+        #expect((preferredHeight?.priority ?? .required) < .required)
+
+        host.addSubview(banner)
+        let collapse = banner.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            banner.topAnchor.constraint(equalTo: host.topAnchor),
+            banner.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            banner.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            collapse,
+        ])
+        host.layoutSubtreeIfNeeded()
+        #expect(banner.frame.height == 0)
+    }
 }
