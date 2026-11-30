@@ -26,6 +26,15 @@ def q(value: str) -> str:
     return f'"{escaped}"'
 
 
+def visible_files(base: Path) -> list[Path]:
+    """Return non-hidden files recursively under base."""
+    return [
+        p
+        for p in base.rglob("*")
+        if p.is_file() and not any(part.startswith(".") for part in p.relative_to(base).parts)
+    ]
+
+
 def main() -> None:
     PROJ_DIR.mkdir(parents=True, exist_ok=True)
     SCHEMES_DIR.mkdir(parents=True, exist_ok=True)
@@ -33,8 +42,7 @@ def main() -> None:
     # Collect relative paths for exceptions & explicit references
     sample_files = sorted(
         p.relative_to(ROOT / "HostApp").as_posix()
-        for p in (ROOT / "HostApp" / "Resources" / "Samples").rglob("*")
-        if p.is_file()
+        for p in visible_files(ROOT / "HostApp" / "Resources" / "Samples")
     )
     host_exceptions = sorted([
         "Info.plist",
@@ -42,18 +50,17 @@ def main() -> None:
         *sample_files,
     ])
 
+    vendor_dir = ROOT / "Extensions" / "MarkdownQuickLook" / "Vendor"
     vendor_files = sorted(
         p.relative_to(ROOT).as_posix()
-        for p in (ROOT / "Extensions" / "MarkdownQuickLook" / "Vendor").rglob("*")
-        if p.is_file()
+        for p in visible_files(vendor_dir)
     )
     md_vendor_exceptions = sorted([
         "Info.plist",
         "MarkdownQuickLook.entitlements",
         *[
             p.relative_to(ROOT / "Extensions" / "MarkdownQuickLook").as_posix()
-            for p in (ROOT / "Extensions" / "MarkdownQuickLook" / "Vendor").rglob("*")
-            if p.is_file()
+            for p in visible_files(vendor_dir)
         ],
     ])
 
