@@ -1,0 +1,14 @@
+{
+  "app": "Preview Plus",
+  "version": "0.0.1",
+  "extensions": [
+    { "name": "ArchiveFolderQuickLook", "engine": "AppKit", "enabledByDefault": true },
+    { "name": "MarkdownQuickLook", "engine": "WKWebView", "enabledByDefault": true },
+    { "name": "CodeQuickLook", "engine": "AppKit", "enabledByDefault": true },
+    { "name": "DataQuickLook", "engine": "AppKit", "enabledByDefault": true }
+  ],
+  "limits": {
+    "maxTextPreviewBytes": 524288,
+    "maxDataTableRows": 1000
+  }
+}

@@ -1,0 +1,50 @@
+/* Preview Plus — Korean */
+"Extensions" = "확장 관리";
+"Folders & Archives" = "폴더 및 아카이브";
+"Markdown" = "마크다운";
+"Code & Data" = "코드 및 데이터";
+"Theme" = "테마";
+"General" = "일반";
+
+"theme_Original" = "오리지널";
+"theme_Quiet" = "콰이어트";
+"theme_Paper" = "페이퍼";
+"theme_Bold" = "볼드";
+"theme_Calm" = "캄";
+"theme_Focus" = "포커스";
+"theme_Graphite" = "그래파이트";
+"theme_Dusk" = "더스크";
+"theme_Midnight" = "미드나잇";
+
+"Automatic" = "자동";
+"Light" = "라이트";
+"Dark" = "다크";
+"Left" = "왼쪽 정렬";
+"Center" = "가운데 정렬";
+"Right" = "오른쪽 정렬";
+"Justified" = "양쪽 맞춤";
+
+"Original" = "기본 서체";
+"Monospace" = "고정폭";
+
+"Size" = "크기";
+"Date Modified" = "수정한 날짜";
+"Kind" = "종류";
+"Dimensions" = "해상도";
+"Name" = "이름";
+"Copy" = "복사";
+"Copied" = "복사됨";
+"Show Hidden Files" = "숨김 파일 보기";
+"Show Icon Previews" = "아이콘 미리보기 표시";
+"Calculate Folder Sizes" = "폴더 크기 계산";
+"Reading archive…" = "압축 파일 읽는 중…";
+"Empty Folder" = "빈 폴더";
+"Empty Archive" = "빈 압축 파일";
+"Unable to Read Folder" = "폴더를 읽을 수 없음";
+"Unable to Read Archive" = "압축 파일을 읽을 수 없음";
+"Password-Protected Archive" = "암호로 보호된 압축 파일";
+"Show in Finder" = "Finder에서 보기";
+"Copy Name" = "이름 복사";
+"Copy Path" = "경로 복사";
+"Large file — previewing the first %@ of %@" = "대용량 파일 — 전체 %2$@ 중 앞부분 %1$@만 미리보는 중";
+"Showing the first %d rows" = "상위 %d개 행만 표시 중";

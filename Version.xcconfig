@@ -1,0 +1,10 @@
+// Centralized version configuration for all targets.
+// Bump these values to release a new version.
+
+#include? "Secrets.xcconfig"
+
+MARKETING_VERSION = 0.0.1
+CURRENT_PROJECT_VERSION = 1
+
+BUNDLE_ID_SUFFIX =
+BUNDLE_ID_SUFFIX[config=Debug] = .dev
