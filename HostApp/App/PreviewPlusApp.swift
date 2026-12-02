@@ -16,5 +16,8 @@ struct PreviewPlusApp: App {
         }
         .defaultSize(width: 820, height: 580)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(replacing: .sidebar) {}
+        }
     }
 }

@@ -41,14 +41,14 @@ final class StructuredTreePreviewView: NSView {
 
         expandButton.translatesAutoresizingMaskIntoConstraints = false
         expandButton.bezelStyle = .accessoryBarAction
-        expandButton.title = NSLocalizedString("Expand All", comment: "Expand JSON tree")
+        expandButton.title = PreviewPreferencesStore.localizedCore("Expand All", comment: "Expand JSON tree")
         expandButton.font = .systemFont(ofSize: 11, weight: .medium)
         expandButton.target = self
         expandButton.action = #selector(expandAll(_:))
 
         collapseButton.translatesAutoresizingMaskIntoConstraints = false
         collapseButton.bezelStyle = .accessoryBarAction
-        collapseButton.title = NSLocalizedString("Collapse", comment: "Collapse JSON tree")
+        collapseButton.title = PreviewPreferencesStore.localizedCore("Collapse", comment: "Collapse JSON tree")
         collapseButton.font = .systemFont(ofSize: 11, weight: .medium)
         collapseButton.target = self
         collapseButton.action = #selector(collapseAll(_:))
@@ -60,19 +60,19 @@ final class StructuredTreePreviewView: NSView {
         bannerHeightConstraint = truncationBanner.heightAnchor.constraint(equalToConstant: 0)
 
         let keyCol = NSTableColumn(identifier: ColID.key)
-        keyCol.title = NSLocalizedString("Key", comment: "Structured key column")
+        keyCol.title = PreviewPreferencesStore.localizedCore("Key", comment: "Structured key column")
         keyCol.width = 220
         keyCol.minWidth = 120
         keyCol.resizingMask = [.userResizingMask, .autoresizingMask]
 
         let typeCol = NSTableColumn(identifier: ColID.type)
-        typeCol.title = NSLocalizedString("Type", comment: "Structured type column")
+        typeCol.title = PreviewPreferencesStore.localizedCore("Type", comment: "Structured type column")
         typeCol.width = 86
         typeCol.minWidth = 64
         typeCol.resizingMask = .userResizingMask
 
         let valueCol = NSTableColumn(identifier: ColID.value)
-        valueCol.title = NSLocalizedString("Value", comment: "Structured value column")
+        valueCol.title = PreviewPreferencesStore.localizedCore("Value", comment: "Structured value column")
         valueCol.width = 430
         valueCol.minWidth = 140
         valueCol.resizingMask = [.userResizingMask, .autoresizingMask]
@@ -257,7 +257,7 @@ extension StructuredTreePreviewView: NSMenuDelegate {
         guard !selectedOrClickedNodes().isEmpty else { return }
 
         let copyValue = NSMenuItem(
-            title: NSLocalizedString("Copy Value", comment: "Copy structured value"),
+            title: PreviewPreferencesStore.localizedCore("Copy Value", comment: "Copy structured value"),
             action: #selector(copyValuesAction(_:)),
             keyEquivalent: ""
         )
@@ -265,7 +265,7 @@ extension StructuredTreePreviewView: NSMenuDelegate {
         menu.addItem(copyValue)
 
         let copyPath = NSMenuItem(
-            title: NSLocalizedString("Copy Key Path", comment: "Copy JSON key path"),
+            title: PreviewPreferencesStore.localizedCore("Copy Key Path", comment: "Copy JSON key path"),
             action: #selector(copyKeyPathsAction(_:)),
             keyEquivalent: ""
         )

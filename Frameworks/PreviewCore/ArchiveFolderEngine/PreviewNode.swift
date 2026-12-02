@@ -124,7 +124,7 @@ public final class PreviewNode {
     ) -> String {
         if isDirectory {
             return UTType.folder.localizedDescription
-                ?? NSLocalizedString("Folder", comment: "Folder kind fallback")
+                ?? PreviewPreferencesStore.localizedCore("Folder", comment: "Folder kind fallback")
         }
         if let desc = contentType?.localizedDescription, !desc.isEmpty {
             return desc
@@ -132,11 +132,11 @@ public final class PreviewNode {
         let ext = (name as NSString).pathExtension.uppercased()
         if !ext.isEmpty {
             return String(
-                format: NSLocalizedString("%@ File", comment: "Fallback file kind with extension"),
+                format: PreviewPreferencesStore.localizedCore("%@ File", comment: "Fallback file kind with extension"),
                 ext
             )
         }
-        return NSLocalizedString("Document", comment: "Generic document kind")
+        return PreviewPreferencesStore.localizedCore("Document", comment: "Generic document kind")
     }
 
     public static func isHiddenFilename(_ name: String) -> Bool {

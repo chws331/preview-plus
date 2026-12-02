@@ -7,6 +7,7 @@ import PreviewCore
 import SwiftUI
 
 struct ThemePresetCard: View {
+    @Environment(\.colorScheme) private var colorScheme
     let preset: ThemePreset
     let isSelected: Bool
     let action: () -> Void
@@ -15,8 +16,9 @@ struct ThemePresetCard: View {
     private static let cornerRadius: CGFloat = 14
 
     var body: some View {
-        let page = Self.color(hex: preset.palette.pageBackground)
-        let text = Self.color(hex: preset.palette.text)
+        let activePalette = (colorScheme == .dark ? preset.darkPalette : nil) ?? preset.palette
+        let page = Self.color(hex: activePalette.pageBackground)
+        let text = Self.color(hex: activePalette.text)
 
         Button(action: action) {
             VStack(spacing: 4) {
@@ -24,7 +26,7 @@ struct ThemePresetCard: View {
                     .font(preset.font.font(size: 24))
                     .fontWeight(preset.boldText ? .heavy : .semibold)
                     .foregroundStyle(text)
-                Text(L(String.LocalizationValue("theme_\(preset.name)"), default: preset.name))
+                Text(L("theme_\(preset.name)", default: preset.name))
                     .font(.system(size: 11))
                     .foregroundStyle(text.opacity(0.8))
                     .lineLimit(1)
@@ -46,7 +48,7 @@ struct ThemePresetCard: View {
             )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(L(String.LocalizationValue("theme_\(preset.name)"), default: preset.name)))
+        .accessibilityLabel(Text(L("theme_\(preset.name)", default: preset.name)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

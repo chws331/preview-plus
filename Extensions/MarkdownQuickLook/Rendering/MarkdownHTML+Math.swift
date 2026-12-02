@@ -229,8 +229,11 @@ nonisolated extension MarkdownHTML {
     // A line break followed by up to `depth` quote markers: lazy continuation
     // lines carry none, and a `>` past the quote's depth belongs to the TeX.
     private static func quoteContinuationRegex(depth: Int) -> NSRegularExpression {
-        // swiftlint:disable:next force_try
-        try! NSRegularExpression(pattern: #"\n(?:[ \t]{0,3}>[ \t]?){0,"# + String(depth) + "}")
+        let clampedDepth = min(max(depth, 0), 32)
+        if let regex = try? NSRegularExpression(pattern: #"\n(?:[ \t]{0,3}>[ \t]?){0,"# + String(clampedDepth) + "}") {
+            return regex
+        }
+        return quoteMarkersRegex
     }
 
     /// The quote markers that open the line containing `location`, or "".

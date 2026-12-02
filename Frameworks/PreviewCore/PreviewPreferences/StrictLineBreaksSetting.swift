@@ -9,8 +9,8 @@ public enum StrictLineBreaksSetting {
     public static let defaultsKey = "PreviewPlus.strictLineBreaks"
 
     public static var current: Bool {
-        get { read(from: PreviewPreferencesStore.sharedDefaults()) }
-        set { write(newValue, to: PreviewPreferencesStore.sharedDefaults()) }
+        get { read(from: PreviewPreferencesStore.storageDefaults()) }
+        set { write(newValue, to: PreviewPreferencesStore.storageDefaults()) }
     }
 
     public static func read(from defaults: UserDefaults?) -> Bool {

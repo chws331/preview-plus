@@ -17,12 +17,17 @@ struct IgnoreExtensionsEditorView: View {
         model.ignoredExtensions.extensions(for: group)
     }
 
+    static var footerText: String {
+        L("Ignored extensions return control to macOS's built-in default preview (not third-party Quick Look apps). To hand an entire category to another app, turn off its extension in System Settings.")
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                TextField(placeholder, text: $draftExtension)
+                TextField(L("Ignored Extensions"), text: $draftExtension, prompt: Text(placeholder))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 180)
+                    .frame(width: 220)
                     .onSubmit(addDraft)
 
                 Button(L("Add")) {
@@ -56,8 +61,9 @@ struct IgnoreExtensionsEditorView: View {
                 }
             }
 
-            SettingsCaption(L("Ignored extensions return control to macOS's built-in default preview (not third-party Quick Look apps). To hand an entire category to another app, turn off its extension in System Settings."))
+            SettingsBoxDescription(Self.footerText)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func addDraft() {
@@ -75,7 +81,7 @@ private struct FlowTagsLayout: Layout {
     var spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? 420
+        let maxWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 420
         var x: CGFloat = 0
         var y: CGFloat = 0
         var rowHeight: CGFloat = 0

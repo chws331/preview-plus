@@ -212,6 +212,9 @@ final class SettingsModel {
         limits = PreviewLimitsSetting()
         isSyncing = false
 
+        ThemePreset.clearAllSavedLooks()
+        ExternalLinkPolicy.reset(defaults: PreviewPreferencesStore.storageDefaults())
+
         AppearanceMode.current = appearance
         FolderPreviewSettings.current = folderPreviewSettings
         DocumentFontSetting.current = documentFont

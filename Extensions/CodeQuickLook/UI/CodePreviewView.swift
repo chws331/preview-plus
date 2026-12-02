@@ -10,6 +10,12 @@ import PreviewCore
 final class CodePreviewView: NSView {
     static let preferredSize = NSSize(width: 820, height: 600)
 
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
     private let headerBar = PreviewHeaderBarView()
     private let truncationBanner = TruncationBannerView()
     private var bannerHeightConstraint: NSLayoutConstraint!
@@ -66,7 +72,7 @@ final class CodePreviewView: NSView {
 
         copyButton.translatesAutoresizingMaskIntoConstraints = false
         copyButton.bezelStyle = .accessoryBarAction
-        copyButton.title = NSLocalizedString("Copy", comment: "Copy button")
+        copyButton.title = PreviewPreferencesStore.localizedCore("Copy", comment: "Copy button")
         copyButton.font = .systemFont(ofSize: 11, weight: .medium)
         copyButton.target = self
         copyButton.action = #selector(copyAll(_:))
@@ -144,11 +150,9 @@ final class CodePreviewView: NSView {
         textView.hasUserClickedInside = false
         appearance = AppearanceMode.current.preferredNSAppearance
 
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        let sizeText = formatter.string(fromByteCount: readResult.totalFileSize)
+        let sizeText = Self.byteFormatter.string(fromByteCount: readResult.totalFileSize)
         let linesText = String.localizedStringWithFormat(
-            NSLocalizedString("%d lines", comment: "Line count"),
+            PreviewPreferencesStore.localizedCore("%d lines", comment: "Line count"),
             highlightResult.lineCount
         )
         headerBar.configure(
@@ -182,14 +186,15 @@ final class CodePreviewView: NSView {
         }
 
         textView.textStorage?.setAttributedString(highlightResult.attributedString)
+        lineNumberRuler?.updateLineIndex(for: source)
         applyWrapAndRulerState()
         assert(QuickLookFirstResponderPolicy.claimsFirstResponderOnLoad == false)
     }
 
     private func applyWrapAndRulerState() {
         wrapButton.title = wrapsLines
-            ? NSLocalizedString("Wrap: On", comment: "Word wrap enabled")
-            : NSLocalizedString("Wrap: Off", comment: "Word wrap disabled")
+            ? PreviewPreferencesStore.localizedCore("Wrap: On", comment: "Word wrap enabled")
+            : PreviewPreferencesStore.localizedCore("Wrap: Off", comment: "Word wrap disabled")
 
         scrollView.hasVerticalRuler = showsLineNumbers
         scrollView.rulersVisible = showsLineNumbers
@@ -261,9 +266,9 @@ final class CodePreviewView: NSView {
             return
         }
         copyFeedbackWork?.cancel()
-        copyButton.title = NSLocalizedString("Copied", comment: "Copied confirmation")
+        copyButton.title = PreviewPreferencesStore.localizedCore("Copied", comment: "Copied confirmation")
         let work = DispatchWorkItem { [weak self] in
-            self?.copyButton.title = NSLocalizedString("Copy", comment: "Copy button")
+            self?.copyButton.title = PreviewPreferencesStore.localizedCore("Copy", comment: "Copy button")
         }
         copyFeedbackWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)

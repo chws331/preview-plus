@@ -387,6 +387,8 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
     private var markdownSource: String?
     private var isPreviewReady = false
     private var isPreviewVisible = false
+    private var renderGeneration: UInt64 = 0
+    private var activeRenderTask: Task<(readResult: BoundedFileReadResult, text: String, renderedHTML: String), Error>?
 
     override func loadView() {
         let rootView = NSView()
@@ -441,7 +443,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
     }
 
     private func makeCopyButton() -> NSButton {
-        let copyTitle = NSLocalizedString("Copy", comment: "Quick Look copy button")
+        let copyTitle = PreviewPreferencesStore.localizedCore("Copy", comment: "Quick Look copy button")
         let button = NSButton(
             image: copyButtonImage(symbolName: "document.on.document", description: copyTitle),
             target: self,
@@ -467,7 +469,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         }
         #endif
         button.isEnabled = false
-        let copyMarkdownHelp = NSLocalizedString(
+        let copyMarkdownHelp = PreviewPreferencesStore.localizedCore(
             "Copy Markdown source to clipboard",
             comment: "Quick Look copy-all accessibility help"
         )
@@ -500,7 +502,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
 
     private func flashCopyConfirmation() {
         copyFeedbackWork?.cancel()
-        let copied = NSLocalizedString("Copied", comment: "Quick Look copy confirmation")
+        let copied = PreviewPreferencesStore.localizedCore("Copied", comment: "Quick Look copy confirmation")
         copyButton.title = copied
         copyButton.displayIfNeeded()
         NSAccessibility.post(
@@ -525,7 +527,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
     private func resetCopyButton() {
         copyFeedbackWork?.cancel()
         copyFeedbackWork = nil
-        let copyTitle = NSLocalizedString("Copy", comment: "Quick Look copy button")
+        let copyTitle = PreviewPreferencesStore.localizedCore("Copy", comment: "Quick Look copy button")
         copyButton.title = copyTitle
         copyButton.setAccessibilityLabel(copyTitle)
     }
@@ -539,6 +541,8 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
     override func viewWillDisappear() {
         super.viewWillDisappear()
         isPreviewVisible = false
+        activeRenderTask?.cancel()
+        activeRenderTask = nil
         copyButton.isEnabled = false
         resetCopyButton()
     }
@@ -557,21 +561,13 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
             throw CocoaError(.featureUnsupported)
         }
 
-        let maxBytes = PreviewLimitsSetting.current.maxTextPreviewBytes
-        let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: maxBytes)
-        let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
+        activeRenderTask?.cancel()
+        renderGeneration &+= 1
+        let generation = renderGeneration
 
         loadViewIfNeeded()
 
-        if readResult.isTruncated {
-            truncationBanner.configure(displayedBytes: readResult.data.count, totalBytes: readResult.totalFileSize)
-            truncationBanner.isHidden = false
-            bannerHeightConstraint.isActive = false
-        } else {
-            truncationBanner.isHidden = true
-            bannerHeightConstraint.isActive = true
-        }
-
+        let maxBytes = PreviewLimitsSetting.current.maxTextPreviewBytes
         let appearanceMode = AppearanceMode.current
         let colorScheme = appearanceMode.resolvedColorScheme(for: view.effectiveAppearance)
         let themeOverrides = ThemeColorsSetting.current.markdownThemeOverrides
@@ -581,45 +577,71 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         let textAlignment = TextAlignmentSetting.current
         let clearance = Int(Self.floatingButtonVerticalClearance)
 
-        let rendered = await Task.detached(priority: .userInitiated) {
-            let html = MarkdownHTML.render(
-                markdown: text,
-                allowsScroll: true,
-                vendorLoading: .inline,
-                colorScheme: colorScheme,
-                themeOverrides: themeOverrides,
-                documentFont: documentFont,
-                readerLayout: readerLayout,
-                strictLineBreaks: strictLineBreaks,
-                textAlignment: textAlignment
-            ).html
-            let cleared = CopyButtonClearance.applying(
-                to: html,
-                vertical: clearance
+        let task = Task<(readResult: BoundedFileReadResult, text: String, renderedHTML: String), Error> {
+            try await BackgroundWork.run(priority: .userInitiated) {
+                try Task.checkCancellation()
+                let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: maxBytes)
+                let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
+                try Task.checkCancellation()
+
+                let html = MarkdownHTML.render(
+                    markdown: text,
+                    allowsScroll: true,
+                    vendorLoading: .inline,
+                    colorScheme: colorScheme,
+                    themeOverrides: themeOverrides,
+                    documentFont: documentFont,
+                    readerLayout: readerLayout,
+                    strictLineBreaks: strictLineBreaks,
+                    textAlignment: textAlignment
+                ).html
+                let cleared = CopyButtonClearance.applying(
+                    to: html,
+                    vertical: clearance
+                )
+                try Task.checkCancellation()
+                #if APP_STORE
+                let finalHTML = cleared
+                #else
+                let baseDirectory = url.deletingLastPathComponent()
+                let rewrite = InlineLocalAssets.rewriteRelativeImages(
+                    html: cleared,
+                    baseDirectory: baseDirectory,
+                    reader: InlineLocalAssets.boundedFileReader()
+                )
+                let finalHTML = InlineLocalAssets.dataURLHTML(from: rewrite)
+                #endif
+                return (readResult, text, finalHTML)
+            }
+        }
+        activeRenderTask = task
+
+        let payload = try await task.value
+        try Task.checkCancellation()
+        guard generation == renderGeneration else { throw CancellationError() }
+
+        if payload.readResult.isTruncated {
+            truncationBanner.configure(
+                displayedBytes: payload.readResult.data.count,
+                totalBytes: payload.readResult.totalFileSize
             )
-            #if APP_STORE
-            return cleared
-            #else
-            let baseDirectory = url.deletingLastPathComponent()
-            let rewrite = InlineLocalAssets.rewriteRelativeImages(
-                html: cleared,
-                baseDirectory: baseDirectory,
-                reader: { try Data(contentsOf: $0) }
-            )
-            return InlineLocalAssets.dataURLHTML(from: rewrite)
-            #endif
-        }.value
+            truncationBanner.isHidden = false
+            bannerHeightConstraint.isActive = false
+        } else {
+            truncationBanner.isHidden = true
+            bannerHeightConstraint.isActive = true
+        }
 
         preferredContentSize = NSSize(
             width: PreviewTypography.preferredPageWidth,
             height: PreviewTypography.preferredPageWidth
         )
-        markdownSource = text
+        markdownSource = payload.text
         isPreviewReady = false
         resetCopyButton()
         copyButton.isEnabled = false
         webView.clearCursorRegions()
-        currentNavigation = webView.loadHTMLString(rendered, baseURL: nil)
+        currentNavigation = webView.loadHTMLString(payload.renderedHTML, baseURL: nil)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -642,7 +664,13 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
         guard navigationAction.navigationType == .linkActivated else {
-            decisionHandler(.allow)
+            let urlString = navigationAction.request.url?.absoluteString
+            if navigationAction.targetFrame?.isMainFrame == true,
+               urlString == nil || urlString == "about:blank" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
             return
         }
         guard let url = navigationAction.request.url else {
@@ -662,7 +690,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         }
 
         decisionHandler(.cancel)
-        let defaults = PreviewPreferencesStore.sharedDefaults()
+        let defaults = PreviewPreferencesStore.storageDefaults()
         let decision = ExternalLinkPolicy.decision(for: url, defaults: defaults)
         switch decision {
         case .blocked:
@@ -673,13 +701,13 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
             guard let window = webView.window, window.attachedSheet == nil else { return }
             let alert = NSAlert()
             alert.messageText = String(
-                format: NSLocalizedString("Open external link “%@”?", comment: "External link confirmation"),
+                format: PreviewPreferencesStore.localizedCore("Open external link “%@”?", comment: "External link confirmation"),
                 url.scheme ?? ""
             )
             alert.informativeText = url.absoluteString
-            alert.addButton(withTitle: NSLocalizedString("Cancel", comment: "Cancel"))
-            alert.addButton(withTitle: NSLocalizedString("Open", comment: "Open link"))
-            alert.addButton(withTitle: NSLocalizedString("Always Allow", comment: "Always allow link scheme"))
+            alert.addButton(withTitle: PreviewPreferencesStore.localizedCore("Cancel", comment: "Cancel"))
+            alert.addButton(withTitle: PreviewPreferencesStore.localizedCore("Open", comment: "Open link"))
+            alert.addButton(withTitle: PreviewPreferencesStore.localizedCore("Always Allow", comment: "Always allow link scheme"))
             alert.beginSheetModal(for: window) { response in
                 guard response == .alertSecondButtonReturn || response == .alertThirdButtonReturn else { return }
                 if response == .alertThirdButtonReturn {

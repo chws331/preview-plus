@@ -75,6 +75,18 @@ struct PreviewTargetClassifierTests {
         ) == .data(.jsonLines))
 
         #expect(PreviewTargetClassifier.classify(
+            url: URL(fileURLWithPath: "/tmp/table.tsv"),
+            isDirectory: false,
+            isPackage: false
+        ) == .data(.tsv))
+
+        #expect(PreviewTargetClassifier.classify(
+            url: URL(fileURLWithPath: "/tmp/table.csv"),
+            isDirectory: false,
+            isPackage: false
+        ) == .unsupportedPackage)
+
+        #expect(PreviewTargetClassifier.classify(
             url: URL(fileURLWithPath: "/tmp/data.sqlite"),
             isDirectory: false,
             isPackage: false

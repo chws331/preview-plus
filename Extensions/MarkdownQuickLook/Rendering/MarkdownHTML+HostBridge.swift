@@ -51,7 +51,10 @@ nonisolated extension MarkdownHTML {
     """
     #else
     private static let perfBridgeScript = """
-    function perfNow() { return 0; }
+    function perfNow() {
+        return (typeof performance !== 'undefined' && performance.now)
+            ? performance.now() : 0;
+    }
     function perfLog() {}
     window.MdPreviewPerf = { now: perfNow, log: perfLog };
     """
@@ -169,11 +172,10 @@ nonisolated extension MarkdownHTML {
     /// `enableCodeBlocks(labels, copyText)`: `labels` in the shape of
     /// `codeBlockMessagesJS`, `copyText(text, code)` resolving to whether the
     /// text reached the clipboard. Returns `decorateCodeBlocks(root)`.
-    static let codeBlockScript: String = """
-        function enableCodeBlocks(labels, copyText) {
-            const codeIconShapes = \(codeIconShapesJS);
-            const codeIcon = (kind) => \(javaScriptStringLiteral(lineIconSVGOpen())) + codeIconShapes[kind] + '</svg>';
-
+    #if QUICK_LOOK_EXTENSION
+    private static let codeHUDWiringJS = "const codeHUD = null;"
+    #else
+    private static let codeHUDWiringJS = """
             \(nativeHUDReporterJS)
             // The host's clicks run the hidden HTML buttons.
             const codeHUD = makeNativeHUDReporter('codeHUD', (wrap) => ({
@@ -195,6 +197,15 @@ nonisolated extension MarkdownHTML {
                     if (wrap !== codeHUD.target) codeHUD.refresh(wrap);
                 };
             }
+    """
+    #endif
+
+    static let codeBlockScript: String = """
+        function enableCodeBlocks(labels, copyText) {
+            const codeIconShapes = \(codeIconShapesJS);
+            const codeIcon = (kind) => \(javaScriptStringLiteral(lineIconSVGOpen())) + codeIconShapes[kind] + '</svg>';
+
+            \(codeHUDWiringJS)
 
             function decorateCodeBlocks(root = document) {
                 root.querySelectorAll('pre > code').forEach((code) => {
@@ -281,10 +292,10 @@ nonisolated extension MarkdownHTML {
     /// The code block header's words, for `enableCodeBlocks`.
     static let codeBlockMessagesJS = """
     {
-        wrapCode: \(javaScriptStringLiteral(NSLocalizedString("Wrap code", comment: "Code block wrap button"))),
-        unwrapCode: \(javaScriptStringLiteral(NSLocalizedString("Unwrap code", comment: "Code block unwrap button"))),
-        copyCode: \(javaScriptStringLiteral(NSLocalizedString("Copy code", comment: "Code block copy button accessibility label"))),
-        codeCopied: \(javaScriptStringLiteral(NSLocalizedString("Code copied", comment: "Code block copy confirmation accessibility label")))
+        wrapCode: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Wrap code", comment: "Code block wrap button"))),
+        unwrapCode: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Unwrap code", comment: "Code block unwrap button"))),
+        copyCode: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Copy code", comment: "Code block copy button accessibility label"))),
+        codeCopied: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Code copied", comment: "Code block copy confirmation accessibility label")))
     }
     """
 
@@ -551,28 +562,60 @@ nonisolated extension MarkdownHTML {
         }
     """
 
-    static let hostBridgeScript: String = """
-    <script>
-    (() => {
-        const localized = {
-            expandTable: \(javaScriptStringLiteral(NSLocalizedString("Expand Table", comment: "Open a table in full screen")))
+    #if QUICK_LOOK_EXTENSION
+    private static let hostBridgeHeightAndScrollJS = """
+        function pushHeight() {}
+    """
+    private static let hostBridgeSelectionAndKeyJS = """
+        function pushSelectedText() {}
+    """
+    private static let hostBridgeTableJS = """
+        function decorateTables() {}
+        function clearColumnResize() {}
+    """
+    private static let hostBridgeLazyJS = ""
+    private static let hostBridgeTaskCheckboxesJS = """
+        function enableTaskCheckboxes() {
+            document.querySelectorAll('.task-list-item-checkbox').forEach(box => {
+                box.disabled = true;
+            });
+        }
+        reappliers.push(enableTaskCheckboxes);
+    """
+    private static let hostBridgeUpdateJS = """
+        window.MdPreview.markdownForSelection = markdownForSelection;
+        window.MdPreview.plainTextForSelection = plainTextForSelection;
+        window.MdPreview.clearColumnResize = clearColumnResize;
+
+        window.MdPreview.update = (articleHTML, opts) => {
+            if (opts && typeof opts.source === 'string') {
+                window.MdPreview.source = opts.source;
+            }
+            const article = document.querySelector('.markdown-body');
+            if (!article) return;
+            article.innerHTML = sanitize(articleHTML);
+            if (!opts || !opts.keepHidden) {
+                article.style.opacity = '';
+                article.style.pointerEvents = '';
+                delete article.dataset.warmup;
+            }
+            if (articleHTML) {
+                decorateCodeBlocks();
+                for (const fn of reappliers) {
+                    try { fn(); } catch (e) {}
+                }
+            }
         };
-        let hasHostBridge = false;
-        const post = (() => {
-            try {
-                const h = window.webkit && window.webkit.messageHandlers
-                    && window.webkit.messageHandlers.mdPreviewHost;
-                if (!h) return () => false;
-                hasHostBridge = true;
-                return (msg) => {
-                    h.postMessage(msg);
-                    return true;
-                };
-            } catch (e) { return () => false; }
-        })();
-
-        \(perfBridgeScript)
-
+    """
+    private static let hostBridgeStartJS = """
+        function start() {
+            perfLog('start (DOM ready)');
+            populateFromTemplate();
+            decorateCodeBlocks();
+        }
+    """
+    #else
+    private static let hostBridgeHeightAndScrollJS = """
         function measureHeight() {
             const body = document.body;
             const article = document.querySelector('.markdown-body');
@@ -617,6 +660,364 @@ nonisolated extension MarkdownHTML {
         window.addEventListener('scroll', pushScroll, { passive: true });
 
         window.MdPreviewHost = { pushHeight, measureHeight };
+    """
+    private static let hostBridgeSelectionAndKeyJS = """
+        let lastSelectedText = null;
+        function pushSelectedText() {
+            if (!hasHostBridge) return;
+            const article = document.querySelector('article.markdown-body');
+            const range = selectedArticleRange(article);
+            const text = range ? renderedTextOfRange(range, article) || null : null;
+            if (text === lastSelectedText) return;
+            lastSelectedText = text;
+            post({ kind: 'selectedText', value: text });
+        }
+        document.addEventListener('selectionchange', pushSelectedText);
+
+        function elementForEventTarget(target) {
+            if (target instanceof Element) return target;
+            if (target && target.parentElement instanceof Element) return target.parentElement;
+            return document.activeElement instanceof Element ? document.activeElement : null;
+        }
+
+        function keyBelongsToFocusedControl(target) {
+            const el = elementForEventTarget(target);
+            if (!el) return false;
+            if (el.isContentEditable) return true;
+            return !!el.closest([
+                'button', 'input', 'select', 'textarea', 'summary', 'audio', 'video',
+                '[contenteditable]', '[role="button"]', '[role="checkbox"]', '[role="switch"]',
+                '[role="textbox"]', '[role="combobox"]', '[role="listbox"]', '[role="menuitem"]'
+            ].join(','));
+        }
+
+        function handlePreviewScrollKey(event) {
+            if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return false;
+            if (keyBelongsToFocusedControl(event.target)) return false;
+
+            const isSpace = event.key === ' ' || event.key === 'Spacebar' || event.code === 'Space';
+            if (isSpace) {
+                return post({ kind: 'scroll', value: event.shiftKey ? 'pageUp' : 'pageDown' });
+            }
+
+            if (event.shiftKey) return false;
+            const key = (event.key || '').toLowerCase();
+            if (key === 'j') return post({ kind: 'scroll', value: 'lineDown' });
+            if (key === 'k') return post({ kind: 'scroll', value: 'lineUp' });
+            return false;
+        }
+
+        document.addEventListener('keydown', (event) => {
+            if (handlePreviewScrollKey(event)) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        }, true);
+    """
+    private static let hostBridgeTableJS = """
+        function decorateTables(root = document) {
+            if (!hasHostBridge || !\(tablePopupEnabled)) return;
+            wrapTables(root, MD_TABLE_PARENT_SELECTOR).forEach(wrap => {
+                const actions = document.createElement('div');
+                actions.className = 'md-table-actions';
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'md-table-expand';
+                button.textContent = '⛶';
+                button.title = localized.expandTable;
+                button.setAttribute('aria-label', localized.expandTable);
+                actions.append(button);
+                wrap.prepend(actions);
+            });
+        }
+        function clearColumnResize(table) {
+            table.querySelector('.mdp-column-edge-active')?.classList.remove('mdp-column-edge-active');
+            if (!table.classList.contains('mdp-columns-resized')) return;
+            const scroller = table.parentElement;
+            if (scroller?.classList.contains('md-table-scroll')) scroller.replaceWith(table);
+            table.querySelector(':scope > colgroup[data-mdp-resize]')?.remove();
+            table.classList.remove('mdp-columns-resized');
+            table.style.removeProperty('width');
+        }
+        document.addEventListener('click', event => {
+            const button = event.target.closest('.md-table-expand');
+            if (!button) return;
+            const table = button.closest('.md-table-wrap')?.querySelector('table');
+            if (!table) return;
+            event.preventDefault();
+            const clone = table.cloneNode(true);
+            clone.querySelectorAll('.md-table-actions, .md-code-header').forEach(node => node.remove());
+            clearColumnResize(clone);
+            let title = '';
+            for (const heading of document.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+                if (heading.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING)
+                    title = heading.textContent.trim();
+                else break;
+            }
+            post({kind: 'tablePopup', markdown: clone.outerHTML, title});
+        });
+
+        \(tableColumnResizeScript)
+        if (hasHostBridge && \(tablePopupEnabled)) enableTableColumnResize(MD_TABLE_PARENT_SELECTOR);
+    """
+    private static let hostBridgeLazyJS = """
+        window.MdPreviewLazy = {
+            afterPaint(cb) {
+                function tick() {
+                    let fired = false;
+                    function fire(via) {
+                        if (!fired) {
+                            fired = true;
+                            perfLog('afterPaint fire', via);
+                            cb();
+                        }
+                    }
+                    requestAnimationFrame(() => requestAnimationFrame(() => fire('rAF')));
+                    setTimeout(() => fire('timeout'), 50);
+                }
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', tick, { once: true });
+                } else {
+                    tick();
+                }
+            },
+            loadScript(src) {
+                return new Promise((resolve, reject) => {
+                    const tStart = perfNow();
+                    perfLog('script append', src);
+                    const s = document.createElement('script');
+                    s.onload = () => {
+                        perfLog('script onload', src + ' (+' + (perfNow() - tStart).toFixed(1) + 'ms)');
+                        resolve();
+                    };
+                    s.onerror = () => reject(new Error('failed: ' + src));
+                    s.src = src;
+                    document.head.appendChild(s);
+                });
+            },
+            lazyRenderer({ src, extras, run }) {
+                let loaded = false;
+                if (window.MdPreview && window.MdPreview.registerReapplier) {
+                    window.MdPreview.registerReapplier(() => { if (loaded) run(); });
+                }
+                this.afterPaint(async () => {
+                    try {
+                        await this.loadScript(src);
+                        loaded = true;
+                        run();
+                        if (extras) {
+                            for (const e of extras) this.loadScript(e).catch(() => {});
+                        }
+                    } catch (e) {}
+                });
+            }
+        };
+    """
+    private static let hostBridgeTaskCheckboxesJS = """
+        function enableTaskCheckboxes() {
+            document.querySelectorAll('.task-list-item-checkbox').forEach(box => {
+                box.disabled = !hasHostBridge;
+            });
+        }
+        document.addEventListener('change', event => {
+            const box = event.target;
+            if (!hasHostBridge ||
+                !box.matches('.task-list-item-checkbox')) return;
+            const line = Number(box.closest('[data-source-line]')?.dataset.sourceLine);
+            if (!Number.isInteger(line) || line < 1) return;
+            post({ kind: 'taskCheckbox', line, checked: box.checked });
+        });
+        reappliers.push(enableTaskCheckboxes);
+    """
+    private static let hostBridgeUpdateJS = """
+        function mdHash(s) {
+            let h = 5381;
+            for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+            return h.toString(36);
+        }
+
+        const EXPENSIVE_BLOCKS = [
+            { cls: 'mermaid-figure', kind: 'mm',   inner: '.mermaid',   done: 'mmDone',   attrInner: null  },
+            { cls: 'md-code-wrap',   kind: 'code', inner: 'pre > code', done: 'hljsDone', attrInner: 'pre' },
+            { cls: 'math',           kind: 'math', inner: null,         done: 'mathDone', attrInner: null  }
+        ];
+        const EXPENSIVE_SELECTOR = EXPENSIVE_BLOCKS.map((b) => '.' + b.cls).join(', ');
+        function expensiveKindOf(el) {
+            if (!el.classList) return null;
+            return EXPENSIVE_BLOCKS.find((b) => el.classList.contains(b.cls)) || null;
+        }
+        function expensiveSrcNode(el, info) {
+            return info.inner ? el.querySelector(info.inner) : el;
+        }
+
+        function keyExpensiveBlocks(root) {
+            const counts = new Map();
+            root.querySelectorAll(EXPENSIVE_SELECTOR).forEach((el) => {
+                const info = expensiveKindOf(el);
+                const srcNode = expensiveSrcNode(el, info);
+                if (!srcNode) return;
+                const src = srcNode.__mdSrc !== undefined ? srcNode.__mdSrc : srcNode.textContent;
+                let base = srcNode.__mdKeyBase;
+                if (base === undefined || srcNode.__mdKeySrc !== src) {
+                    base = info.kind + '-' + mdHash(src);
+                    srcNode.__mdKeyBase = base;
+                    srcNode.__mdKeySrc = src;
+                }
+                const n = (counts.get(base) || 0) + 1;
+                counts.set(base, n);
+                el.setAttribute('data-md-key', 'k' + base + ':' + n);
+            });
+        }
+
+        function syncSourceAttrs(fromEl, toEl, info) {
+            let from = fromEl;
+            let to = toEl;
+            if (info.attrInner) {
+                from = fromEl.querySelector(info.attrInner);
+                to = toEl.querySelector(info.attrInner);
+                if (!from || !to) return;
+            }
+            for (const name of ['data-source-line', 'data-source-start', 'data-source-end']) {
+                const value = to.getAttribute(name);
+                if (value === null) from.removeAttribute(name);
+                else from.setAttribute(name, value);
+            }
+        }
+
+        function isRenderedForSource(info, fromEl, toEl) {
+            const live = expensiveSrcNode(fromEl, info);
+            const incoming = expensiveSrcNode(toEl, info);
+            return !!live && !!incoming && live.dataset[info.done] === '1'
+                && live.__mdSrc === incoming.textContent;
+        }
+
+        const SANITIZE_DOM_CONFIG = Object.assign({}, SANITIZE_CONFIG, { RETURN_DOM_FRAGMENT: true });
+        const MORPH_OPTIONS = {
+            childrenOnly: true,
+            getNodeKey: (node) => node.nodeType === 1
+                ? (node.getAttribute('data-md-key') || node.id || undefined)
+                : undefined,
+            onBeforeElUpdated: (fromEl, toEl) => {
+                if (fromEl.isEqualNode(toEl)) return false;
+                const info = expensiveKindOf(fromEl);
+                if (info && isRenderedForSource(info, fromEl, toEl)) {
+                    syncSourceAttrs(fromEl, toEl, info);
+                    return false;
+                }
+                if (fromEl.tagName === 'DETAILS'
+                    && fromEl.getAttribute('data-md-fold') === toEl.getAttribute('data-md-fold')) {
+                    toEl.toggleAttribute('open', fromEl.open);
+                }
+                return true;
+            }
+        };
+
+        window.MdPreview.markdownForSelection = markdownForSelection;
+        window.MdPreview.plainTextForSelection = plainTextForSelection;
+        window.MdPreview.clearColumnResize = clearColumnResize;
+
+        window.MdPreview.update = (articleHTML, opts) => {
+            if (opts && typeof opts.source === 'string') {
+                window.MdPreview.source = opts.source;
+            }
+            if (opts && opts.baseHref) {
+                const base = document.querySelector('base');
+                if (base && base.getAttribute('href') !== opts.baseHref) {
+                    base.setAttribute('href', opts.baseHref);
+                }
+            }
+            const article = document.querySelector('.markdown-body');
+            if (!article) return;
+            if (lastSelectedText !== null) {
+                lastSelectedText = null;
+                post({ kind: 'selectedText', value: null });
+            }
+            const tStart = perfNow();
+            const canMorph = !!articleHTML && article.firstElementChild
+                && article.dataset.warmup !== '1'
+                && typeof morphdom === 'function'
+                && typeof DOMPurify !== 'undefined' && DOMPurify.sanitize;
+            let morphed = false;
+            if (canMorph) {
+                try {
+                    const frag = DOMPurify.sanitize(articleHTML, SANITIZE_DOM_CONFIG);
+                    const next = document.createElement('article');
+                    next.appendChild(frag);
+                    decorateCodeBlocks(next);
+                    decorateTables(next);
+                    keyExpensiveBlocks(article);
+                    keyExpensiveBlocks(next);
+                    morphdom(article, next, MORPH_OPTIONS);
+                    morphed = true;
+                } catch (e) {
+                    perfLog('morphdom fallback', String(e && e.message || e));
+                }
+            }
+            if (!morphed) {
+                article.innerHTML = sanitize(articleHTML);
+            }
+            if (!opts || !opts.keepHidden) {
+                article.style.opacity = '';
+                article.style.pointerEvents = '';
+                delete article.dataset.warmup;
+            }
+            if (articleHTML) {
+                if (!morphed) {
+                    decorateCodeBlocks();
+                    decorateTables();
+                }
+                for (const fn of reappliers) {
+                    try { fn(); } catch (e) {}
+                }
+            }
+            pushSelectedText();
+            perfLog('MdPreview.update' + (morphed ? ' (morphdom)' : ''), '(+' + (perfNow() - tStart).toFixed(1) + 'ms)');
+            pushHeight();
+        };
+    """
+    private static let hostBridgeStartJS = """
+        function start() {
+            perfLog('start (DOM ready)');
+            populateFromTemplate();
+            decorateCodeBlocks();
+            decorateTables();
+            pushHeight();
+            try {
+                const ro = new ResizeObserver(pushHeight);
+                ro.observe(document.body);
+                const article = document.querySelector('.markdown-body');
+                if (article) ro.observe(article);
+            } catch (e) {}
+            window.addEventListener('md-preview-mermaid-rendered', pushHeight);
+            window.addEventListener('md-preview-math-rendered', pushHeight);
+            window.addEventListener('load', pushHeight);
+        }
+    """
+    #endif
+
+    static let hostBridgeScript: String = """
+    <script>
+    (() => {
+        const localized = {
+            expandTable: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Expand Table", comment: "Open a table in full screen")))
+        };
+        let hasHostBridge = false;
+        const post = (() => {
+            try {
+                const h = window.webkit && window.webkit.messageHandlers
+                    && window.webkit.messageHandlers.mdPreviewHost;
+                if (!h) return () => false;
+                hasHostBridge = true;
+                return (msg) => {
+                    h.postMessage(msg);
+                    return true;
+                };
+            } catch (e) { return () => false; }
+        })();
+
+        \(perfBridgeScript)
+
+        \(hostBridgeHeightAndScrollJS)
 
         // Controls injected into the article. Copying and Inspector counts
         // both leave them out.
@@ -878,121 +1279,11 @@ nonisolated extension MarkdownHTML {
             return { text, html: htmlFromFragment(fragment) };
         }
 
-        // Mirror read-only text selections to the native Inspector. Only the
-        // rendered article counts, even when Select All includes page chrome.
-        let lastSelectedText = null;
-        function pushSelectedText() {
-            if (!hasHostBridge) return;
-            const article = document.querySelector('article.markdown-body');
-            const range = selectedArticleRange(article);
-            const text = range ? renderedTextOfRange(range, article) || null : null;
-            if (text === lastSelectedText) return;
-            lastSelectedText = text;
-            post({ kind: 'selectedText', value: text });
-        }
-        document.addEventListener('selectionchange', pushSelectedText);
-
-        function elementForEventTarget(target) {
-            if (target instanceof Element) return target;
-            if (target && target.parentElement instanceof Element) return target.parentElement;
-            return document.activeElement instanceof Element ? document.activeElement : null;
-        }
-
-        function keyBelongsToFocusedControl(target) {
-            const el = elementForEventTarget(target);
-            if (!el) return false;
-            if (el.isContentEditable) return true;
-            return !!el.closest([
-                'button',
-                'input',
-                'select',
-                'textarea',
-                'summary',
-                'audio',
-                'video',
-                '[contenteditable]',
-                '[role="button"]',
-                '[role="checkbox"]',
-                '[role="switch"]',
-                '[role="textbox"]',
-                '[role="combobox"]',
-                '[role="listbox"]',
-                '[role="menuitem"]'
-            ].join(','));
-        }
-
-        function handlePreviewScrollKey(event) {
-            if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return false;
-            if (keyBelongsToFocusedControl(event.target)) return false;
-
-            const isSpace = event.key === ' ' || event.key === 'Spacebar' || event.code === 'Space';
-            if (isSpace) {
-                return post({ kind: 'scroll', value: event.shiftKey ? 'pageUp' : 'pageDown' });
-            }
-
-            if (event.shiftKey) return false;
-            const key = (event.key || '').toLowerCase();
-            if (key === 'j') return post({ kind: 'scroll', value: 'lineDown' });
-            if (key === 'k') return post({ kind: 'scroll', value: 'lineUp' });
-            return false;
-        }
-
-        document.addEventListener('keydown', (event) => {
-            if (handlePreviewScrollKey(event)) {
-                event.preventDefault();
-                event.stopPropagation();
-            }
-        }, true);
+        \(hostBridgeSelectionAndKeyJS)
 
         \(codeBlockScript)
 
-        function decorateTables(root = document) {
-            if (!hasHostBridge || !\(tablePopupEnabled)) return;
-            wrapTables(root, MD_TABLE_PARENT_SELECTOR).forEach(wrap => {
-                const actions = document.createElement('div');
-                actions.className = 'md-table-actions';
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'md-table-expand';
-                button.textContent = '⛶';
-                button.title = localized.expandTable;
-                button.setAttribute('aria-label', localized.expandTable);
-                actions.append(button);
-                wrap.prepend(actions);
-            });
-        }
-        // Undoes everything column resize adds to a table (below). The
-        // Expand button and export use it, so neither copies dragged widths.
-        function clearColumnResize(table) {
-            table.querySelector('.mdp-column-edge-active')?.classList.remove('mdp-column-edge-active');
-            if (!table.classList.contains('mdp-columns-resized')) return;
-            const scroller = table.parentElement;
-            if (scroller?.classList.contains('md-table-scroll')) scroller.replaceWith(table);
-            table.querySelector(':scope > colgroup[data-mdp-resize]')?.remove();
-            table.classList.remove('mdp-columns-resized');
-            table.style.removeProperty('width');
-        }
-        document.addEventListener('click', event => {
-            const button = event.target.closest('.md-table-expand');
-            if (!button) return;
-            const table = button.closest('.md-table-wrap')?.querySelector('table');
-            if (!table) return;
-            event.preventDefault();
-            const clone = table.cloneNode(true);
-            clone.querySelectorAll('.md-table-actions, .md-code-header').forEach(node => node.remove());
-            // The table window starts at natural widths, not the document's.
-            clearColumnResize(clone);
-            let title = '';
-            for (const heading of document.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
-                if (heading.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING)
-                    title = heading.textContent.trim();
-                else break;
-            }
-            post({kind: 'tablePopup', markdown: clone.outerHTML, title});
-        });
-
-        \(tableColumnResizeScript)
-        if (hasHostBridge && \(tablePopupEnabled)) enableTableColumnResize(MD_TABLE_PARENT_SELECTOR);
+        \(hostBridgeTableJS)
 
         function selectionFragment(selection) {
             const fragment = document.createDocumentFragment();
@@ -1086,65 +1377,7 @@ nonisolated extension MarkdownHTML {
             event.preventDefault();
         });
 
-        // Vendor lazy-load helpers. rAF is paused while the WKWebView is
-        // offscreen (e.g. during the launch-time warmup before the window
-        // becomes visible), so afterPaint also falls back to setTimeout(50).
-        window.MdPreviewLazy = {
-            afterPaint(cb) {
-                function tick() {
-                    let fired = false;
-                    function fire(via) {
-                        if (!fired) {
-                            fired = true;
-                            perfLog('afterPaint fire', via);
-                            cb();
-                        }
-                    }
-                    requestAnimationFrame(() => requestAnimationFrame(() => fire('rAF')));
-                    setTimeout(() => fire('timeout'), 50);
-                }
-                if (document.readyState === 'loading') {
-                    document.addEventListener('DOMContentLoaded', tick, { once: true });
-                } else {
-                    tick();
-                }
-            },
-            loadScript(src) {
-                return new Promise((resolve, reject) => {
-                    const tStart = perfNow();
-                    perfLog('script append', src);
-                    const s = document.createElement('script');
-                    s.onload = () => {
-                        perfLog('script onload', src + ' (+' + (perfNow() - tStart).toFixed(1) + 'ms)');
-                        resolve();
-                    };
-                    s.onerror = () => reject(new Error('failed: ' + src));
-                    s.src = src;
-                    document.head.appendChild(s);
-                });
-            },
-            // Wires up a renderer whose vendor JS is loaded after first paint.
-            // - registers a reapplier that gates on `loaded`, so fast-path
-            //   updates don't fire the renderer before its bundle has arrived
-            // - on first paint, fetches `src` (and any `extras` after) and
-            //   calls `run`
-            lazyRenderer({ src, extras, run }) {
-                let loaded = false;
-                if (window.MdPreview && window.MdPreview.registerReapplier) {
-                    window.MdPreview.registerReapplier(() => { if (loaded) run(); });
-                }
-                this.afterPaint(async () => {
-                    try {
-                        await this.loadScript(src);
-                        loaded = true;
-                        run();
-                        if (extras) {
-                            for (const e of extras) this.loadScript(e).catch(() => {});
-                        }
-                    } catch (e) {}
-                });
-            }
-        };
+        \(hostBridgeLazyJS)
 
         // DOMPurify config. Closes the raw-HTML XSS path on user markdown
         // (EscapingHTMLFormatter passes block- and inline-HTML through per
@@ -1205,218 +1438,8 @@ nonisolated extension MarkdownHTML {
         window.MdPreview.registerReapplier = (fn) => {
             if (typeof fn === 'function') reappliers.push(fn);
         };
-        function enableTaskCheckboxes() {
-            document.querySelectorAll('.task-list-item-checkbox').forEach(box => {
-                box.disabled = !hasHostBridge;
-            });
-        }
-        document.addEventListener('change', event => {
-            const box = event.target;
-            if (!hasHostBridge ||
-                !box.matches('.task-list-item-checkbox')) return;
-            const line = Number(box.closest('[data-source-line]')?.dataset.sourceLine);
-            if (!Number.isInteger(line) || line < 1) return;
-            post({ kind: 'taskCheckbox', line, checked: box.checked });
-        });
-        reappliers.push(enableTaskCheckboxes);
-        function mdHash(s) {
-            let h = 5381;
-            for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-            return h.toString(36);
-        }
-
-        // One row per expensive block kind: the wrapper class, a key prefix,
-        // where the node carrying __mdSrc and the renderer's done flag lives
-        // inside the wrapper (null = the wrapper itself), and where the
-        // source-position attrs live when not on the wrapper. The keying,
-        // preservation, and attr-sync helpers below all derive from this
-        // table, so a new renderer means one new row — not three new branches.
-        const EXPENSIVE_BLOCKS = [
-            { cls: 'mermaid-figure', kind: 'mm',   inner: '.mermaid',   done: 'mmDone',   attrInner: null  },
-            { cls: 'md-code-wrap',   kind: 'code', inner: 'pre > code', done: 'hljsDone', attrInner: 'pre' },
-            { cls: 'math',           kind: 'math', inner: null,         done: 'mathDone', attrInner: null  }
-        ];
-        const EXPENSIVE_SELECTOR = EXPENSIVE_BLOCKS.map((b) => '.' + b.cls).join(', ');
-        function expensiveKindOf(el) {
-            if (!el.classList) return null;
-            return EXPENSIVE_BLOCKS.find((b) => el.classList.contains(b.cls)) || null;
-        }
-        function expensiveSrcNode(el, info) {
-            return info.inner ? el.querySelector(info.inner) : el;
-        }
-
-        // Content-derived keys so morphdom re-pairs unchanged diagrams/math/
-        // code even when blocks are inserted above them. Live nodes hash the
-        // stashed __mdSrc (renderers replace textContent with their output);
-        // incoming nodes hash textContent — the same Swift emitter produced
-        // both strings, so identical source yields identical keys.
-        function keyExpensiveBlocks(root) {
-            const counts = new Map();
-            root.querySelectorAll(EXPENSIVE_SELECTOR).forEach((el) => {
-                const info = expensiveKindOf(el);
-                const srcNode = expensiveSrcNode(el, info);
-                if (!srcNode) return;
-                const src = srcNode.__mdSrc !== undefined ? srcNode.__mdSrc : srcNode.textContent;
-                // Hash memoized per node — live-tree sources are stable
-                // across updates, so only fresh incoming nodes pay the hash.
-                // Kind-prefixed so a hash collision can never pair blocks of
-                // different types (block math and code wraps are both <div>s).
-                let base = srcNode.__mdKeyBase;
-                if (base === undefined || srcNode.__mdKeySrc !== src) {
-                    base = info.kind + '-' + mdHash(src);
-                    srcNode.__mdKeyBase = base;
-                    srcNode.__mdKeySrc = src;
-                }
-                const n = (counts.get(base) || 0) + 1;
-                counts.set(base, n);
-                el.setAttribute('data-md-key', 'k' + base + ':' + n);
-            });
-        }
-
-        // A preserved subtree keeps its pre-shift source metadata, which
-        // would desync scroll handoff and table edits after lines move.
-        // Copy the incoming line attributes onto the live node.
-        function syncSourceAttrs(fromEl, toEl, info) {
-            let from = fromEl;
-            let to = toEl;
-            if (info.attrInner) {
-                from = fromEl.querySelector(info.attrInner);
-                to = toEl.querySelector(info.attrInner);
-                if (!from || !to) return;
-            }
-            for (const name of ['data-source-line', 'data-source-start', 'data-source-end']) {
-                const value = to.getAttribute(name);
-                if (value === null) from.removeAttribute(name);
-                else from.setAttribute(name, value);
-            }
-        }
-
-        // True when the live subtree holds finished renderer output for the
-        // exact source the incoming node carries — morphdom must then leave
-        // it untouched. Anything else (still rendering, changed source)
-        // morphs normally and the reappliers re-render it.
-        function isRenderedForSource(info, fromEl, toEl) {
-            const live = expensiveSrcNode(fromEl, info);
-            const incoming = expensiveSrcNode(toEl, info);
-            return !!live && !!incoming && live.dataset[info.done] === '1'
-                && live.__mdSrc === incoming.textContent;
-        }
-
-        // Both are stateless, so they're built once instead of per update —
-        // MdPreview.update is the per-keystroke-exit/file-change hot path.
-        const SANITIZE_DOM_CONFIG = Object.assign({}, SANITIZE_CONFIG, { RETURN_DOM_FRAGMENT: true });
-        const MORPH_OPTIONS = {
-            childrenOnly: true,
-            getNodeKey: (node) => node.nodeType === 1
-                ? (node.getAttribute('data-md-key') || node.id || undefined)
-                : undefined,
-            onBeforeElUpdated: (fromEl, toEl) => {
-                if (fromEl.isEqualNode(toEl)) return false;
-                // Skipping is all-or-nothing per subtree: letting morphdom
-                // descend would strip the done markers (incoming nodes lack
-                // them) and force a destructive re-render on the next reapply.
-                const info = expensiveKindOf(fromEl);
-                if (info && isRenderedForSource(info, fromEl, toEl)) {
-                    syncSourceAttrs(fromEl, toEl, info);
-                    return false;
-                }
-                // Keep the reader's open/closed choice, unless the source
-                // changed a callout's fold marker (`[!faq]-` to `[!faq]+`).
-                if (fromEl.tagName === 'DETAILS'
-                    && fromEl.getAttribute('data-md-fold') === toEl.getAttribute('data-md-fold')) {
-                    toEl.toggleAttribute('open', fromEl.open);
-                }
-                return true;
-            }
-        };
-
-        // `opts.keepHidden` preserves the warmup opacity so the synthetic
-        // Mermaid pre-render doesn't flash on screen. The host then issues a
-        // second update without the flag once the real document arrives,
-        // which clears the inline style and reveals the article.
-        window.MdPreview.markdownForSelection = markdownForSelection;
-        window.MdPreview.plainTextForSelection = plainTextForSelection;
-        window.MdPreview.clearColumnResize = clearColumnResize;
-
-        window.MdPreview.update = (articleHTML, opts) => {
-            // The Markdown behind the article, for copy-as-source.
-            if (opts && typeof opts.source === 'string') {
-                window.MdPreview.source = opts.source;
-            }
-            // Body swaps can carry a document from a different folder — move
-            // the page <base> first so the incoming content's relative URLs
-            // resolve against the right folder.
-            if (opts && opts.baseHref) {
-                const base = document.querySelector('base');
-                if (base && base.getAttribute('href') !== opts.baseHref) {
-                    base.setAttribute('href', opts.baseHref);
-                }
-            }
-            const article = document.querySelector('.markdown-body');
-            if (!article) return;
-            // A document swap invalidates any selection from the old article.
-            if (lastSelectedText !== null) {
-                lastSelectedText = null;
-                post({ kind: 'selectedText', value: null });
-            }
-            const tStart = perfNow();
-            // DOM-diff fast path: morph the live article toward the incoming
-            // HTML so finished Mermaid SVGs, KaTeX output, and highlighted
-            // code survive the update instead of being re-rendered. Skipped
-            // for the first populate (empty article), the warmup article,
-            // and whenever morphdom or DOMPurify is missing; any throw
-            // falls back to the innerHTML swap below.
-            const canMorph = !!articleHTML && article.firstElementChild
-                && article.dataset.warmup !== '1'
-                && typeof morphdom === 'function'
-                && typeof DOMPurify !== 'undefined' && DOMPurify.sanitize;
-            let morphed = false;
-            if (canMorph) {
-                try {
-                    const frag = DOMPurify.sanitize(articleHTML, SANITIZE_DOM_CONFIG);
-                    const next = document.createElement('article');
-                    next.appendChild(frag);
-                    // Pre-shape the incoming tree so the decorators' wrappers
-                    // pair one-to-one with the live DOM during the diff.
-                    decorateCodeBlocks(next);
-                    decorateTables(next);
-                    keyExpensiveBlocks(article);
-                    keyExpensiveBlocks(next);
-                    morphdom(article, next, MORPH_OPTIONS);
-                    morphed = true;
-                } catch (e) {
-                    perfLog('morphdom fallback', String(e && e.message || e));
-                }
-            }
-            if (!morphed) {
-                article.innerHTML = sanitize(articleHTML);
-            }
-            if (!opts || !opts.keepHidden) {
-                article.style.opacity = '';
-                article.style.pointerEvents = '';
-                // Revealing means the synthetic warmup content is gone — the
-                // hidden populate keeps the flag so the first real document
-                // still takes the guaranteed innerHTML replace above, and
-                // every update after it may morph.
-                delete article.dataset.warmup;
-            }
-            if (articleHTML) {
-                // The morph path already decorated the incoming tree; only
-                // the innerHTML swap leaves fresh undecorated nodes behind.
-                if (!morphed) {
-                    decorateCodeBlocks();
-                    decorateTables();
-                }
-                for (const fn of reappliers) {
-                    try { fn(); } catch (e) { /* one bad apple shouldn't block others */ }
-                }
-            }
-            // Morphing can preserve a native selection without a selectionchange event.
-            // Re-report it after the DOM update if it still intersects the article.
-            pushSelectedText();
-            perfLog('MdPreview.update' + (morphed ? ' (morphdom)' : ''), '(+' + (perfNow() - tStart).toFixed(1) + 'ms)');
-            pushHeight();
-        };
+        \(hostBridgeTaskCheckboxesJS)
+        \(hostBridgeUpdateJS)
 
         // Initial-load populator. The article body ships inside an inert
         // <template> element so the parser never fires inline event handlers
@@ -1434,22 +1457,7 @@ nonisolated extension MarkdownHTML {
         // template parses, before the vendor bundles, so text paints early.
         window.MdPreview.populateNow = populateFromTemplate;
 
-        function start() {
-            perfLog('start (DOM ready)');
-            populateFromTemplate();
-            decorateCodeBlocks();
-            decorateTables();
-            pushHeight();
-            try {
-                const ro = new ResizeObserver(pushHeight);
-                ro.observe(document.body);
-                const article = document.querySelector('.markdown-body');
-                if (article) ro.observe(article);
-            } catch (e) {}
-            window.addEventListener('md-preview-mermaid-rendered', pushHeight);
-            window.addEventListener('md-preview-math-rendered', pushHeight);
-            window.addEventListener('load', pushHeight);
-        }
+        \(hostBridgeStartJS)
 
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', start, { once: true });

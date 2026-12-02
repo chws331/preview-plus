@@ -17,32 +17,39 @@ enum CSVParser {
         text: String,
         delimiter: Character = ",",
         firstRowIsHeader: Bool = true,
-        maxRows: Int = 1_000
+        maxRows: Int = 1_000,
+        maxColumns: Int = 512
     ) -> CSVTable {
         guard !text.isEmpty else {
             return CSVTable(headers: [], rows: [], columnCount: 0, isTruncated: false)
         }
 
+        let colCap = max(1, maxColumns)
         var parsedRows: [[String]] = []
         var currentRow: [String] = []
         var currentField = ""
         var inQuotes = false
-        var isTruncated = false
+        var reachedRowLimit = false
+        var columnLimitExceeded = false
 
-        let scalars = Array(text.unicodeScalars)
+        let scalars = text.unicodeScalars
+        let end = scalars.endIndex
         let delimScalar = delimiter.unicodeScalars.first!
-        var i = 0
-        let count = scalars.count
+        var i = scalars.startIndex
 
         func finishField() {
-            currentRow.append(currentField)
+            if currentRow.count < colCap {
+                currentRow.append(currentField)
+            } else {
+                columnLimitExceeded = true
+            }
             currentField = ""
         }
 
         func finishRow() -> Bool {
             finishField()
             // Ignore a lone trailing empty line at EOF
-            if currentRow.count == 1 && currentRow[0].isEmpty && i >= count {
+            if currentRow.count == 1 && currentRow[0].isEmpty && i >= end {
                 currentRow = []
                 return true
             }
@@ -50,19 +57,20 @@ enum CSVParser {
             currentRow = []
             let limit = firstRowIsHeader ? maxRows + 1 : maxRows
             if parsedRows.count >= limit {
-                isTruncated = true
+                reachedRowLimit = true
                 return false
             }
             return true
         }
 
-        while i < count {
+        while i < end {
             let scalar = scalars[i]
             if inQuotes {
                 if scalar == "\"" {
-                    if i + 1 < count && scalars[i + 1] == "\"" {
+                    let next = scalars.index(after: i)
+                    if next < end && scalars[next] == "\"" {
                         currentField.append("\"")
-                        i += 2
+                        i = scalars.index(after: next)
                         continue
                     } else {
                         inQuotes = false
@@ -70,51 +78,63 @@ enum CSVParser {
                 } else {
                     currentField.unicodeScalars.append(scalar)
                 }
-                i += 1
+                i = scalars.index(after: i)
                 continue
             }
 
             if scalar == "\"" && currentField.isEmpty {
                 inQuotes = true
-                i += 1
+                i = scalars.index(after: i)
                 continue
             }
 
             if scalar == delimScalar {
                 finishField()
-                i += 1
+                i = scalars.index(after: i)
                 continue
             }
 
             if scalar == "\r" {
-                if i + 1 < count && scalars[i + 1] == "\n" {
-                    i += 2
+                let next = scalars.index(after: i)
+                if next < end && scalars[next] == "\n" {
+                    i = scalars.index(after: next)
                 } else {
-                    i += 1
+                    i = next
                 }
                 if !finishRow() { break }
                 continue
             }
 
             if scalar == "\n" {
-                i += 1
+                i = scalars.index(after: i)
                 if !finishRow() { break }
                 continue
             }
 
             currentField.unicodeScalars.append(scalar)
-            i += 1
+            i = scalars.index(after: i)
         }
 
-        if !isTruncated && (!currentField.isEmpty || !currentRow.isEmpty) {
+        if !reachedRowLimit && (!currentField.isEmpty || !currentRow.isEmpty) {
             _ = finishRow()
+        }
+
+        var isTruncated = columnLimitExceeded
+        if reachedRowLimit {
+            var tail = i
+            while tail < end, scalars[tail] == "\r" || scalars[tail] == "\n" {
+                tail = scalars.index(after: tail)
+            }
+            if tail < end {
+                isTruncated = true
+            }
         }
 
         guard !parsedRows.isEmpty else {
             return CSVTable(headers: [], rows: [], columnCount: 0, isTruncated: false)
         }
 
-        let rawColumnCount = parsedRows.map(\.count).max() ?? 0
+        let rawColumnCount = min(colCap, parsedRows.map(\.count).max() ?? 0)
         let headers: [String]
         let dataRows: [[String]]
 

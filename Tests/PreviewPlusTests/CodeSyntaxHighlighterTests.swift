@@ -138,4 +138,55 @@ struct CodeSyntaxHighlighterTests {
         #expect(typeColor != keywordColor)
         #expect(stringColor != commentColor)
     }
+
+    @Test("Preserves YAML hex strings containing # and Rust lifetimes")
+    func yamlHexStringsAndRustLifetimes() {
+        let palette = ThemeColorsSetting().resolvedPalette(for: .light)
+
+        let yamlSource = "color: \"#ff0000\" # comment\n"
+        let yamlResult = CodeSyntaxHighlighter.highlight(
+            source: yamlSource,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "yaml"),
+            palette: palette,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let yamlNS = yamlResult.attributedString.string as NSString
+        let hexColor = yamlResult.attributedString.attribute(
+            .foregroundColor,
+            at: yamlNS.range(of: "#ff0000").location,
+            effectiveRange: nil
+        ) as? NSColor
+        let commentColor = yamlResult.attributedString.attribute(
+            .foregroundColor,
+            at: yamlNS.range(of: "# comment").location,
+            effectiveRange: nil
+        ) as? NSColor
+        #expect(hexColor != nil)
+        #expect(commentColor != nil)
+        #expect(hexColor != commentColor)
+
+        let rustSource = "fn longest<'a>(x: &'a str) -> usize { 42 }\n"
+        let rustResult = CodeSyntaxHighlighter.highlight(
+            source: rustSource,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "rust"),
+            palette: palette,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let rustNS = rustResult.attributedString.string as NSString
+        let strKeywordColor = rustResult.attributedString.attribute(
+            .foregroundColor,
+            at: rustNS.range(of: "usize").location,
+            effectiveRange: nil
+        ) as? NSColor
+        let numberColor = rustResult.attributedString.attribute(
+            .foregroundColor,
+            at: rustNS.range(of: "42").location,
+            effectiveRange: nil
+        ) as? NSColor
+        #expect(strKeywordColor != palette.text)
+        #expect(numberColor != palette.text)
+        #expect(strKeywordColor != numberColor)
+    }
 }

@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import PreviewCore
 
 // `nonisolated` matters: the targets default to MainActor isolation, and
 // rendering runs off the main actor.
@@ -40,18 +41,18 @@ nonisolated extension MarkdownHTML {
         var rendered = ""
         rendered.reserveCapacity(html.count)
         var cursor = 0
-        let diagramLabel = htmlEscape(NSLocalizedString("Mermaid diagram", comment: "Mermaid diagram accessibility label"))
-        let zoomOut = htmlEscape(NSLocalizedString("Zoom Out", comment: "Mermaid diagram control"))
-        let resetZoom = htmlEscape(NSLocalizedString("Reset zoom", comment: "Mermaid diagram control"))
-        let zoomIn = htmlEscape(NSLocalizedString("Zoom In", comment: "Mermaid diagram control"))
-        let copy = htmlEscape(NSLocalizedString("Copy", comment: "Mermaid diagram copy button"))
+        let diagramLabel = htmlEscape(PreviewPreferencesStore.localizedCore("Mermaid diagram", comment: "Mermaid diagram accessibility label"))
+        let zoomOut = htmlEscape(PreviewPreferencesStore.localizedCore("Zoom Out", comment: "Mermaid diagram control"))
+        let resetZoom = htmlEscape(PreviewPreferencesStore.localizedCore("Reset zoom", comment: "Mermaid diagram control"))
+        let zoomIn = htmlEscape(PreviewPreferencesStore.localizedCore("Zoom In", comment: "Mermaid diagram control"))
+        let copy = htmlEscape(PreviewPreferencesStore.localizedCore("Copy", comment: "Mermaid diagram copy button"))
         // The popup is app-only — `MarkdownWebView` compiles its `mermaidPopup`
         // handler out of the Quick Look extension, so emitting the button there
         // would leave a control that does nothing when clicked.
         #if QUICK_LOOK_EXTENSION
         let popupButton = ""
         #else
-        let openWindow = htmlEscape(NSLocalizedString("Open in Window", comment: "Mermaid diagram control"))
+        let openWindow = htmlEscape(PreviewPreferencesStore.localizedCore("Open in Window", comment: "Mermaid diagram control"))
         let popupButton = """
         <button type="button" class="mermaid-hud-btn mermaid-hud-popup" data-mm-act="popup" tabindex="-1" aria-label="\(openWindow)" title="\(openWindow)"></button>
         """
@@ -91,21 +92,21 @@ nonisolated extension MarkdownHTML {
     static let diagramMessagesJS = """
     {
         errors: {
-            'unsupported-diagram': \(javaScriptStringLiteral(NSLocalizedString("This diagram type is not supported.", comment: "Mermaid diagram error"))),
-            syntax: \(javaScriptStringLiteral(NSLocalizedString("The diagram has a syntax error.", comment: "Mermaid diagram error"))),
-            semantic: \(javaScriptStringLiteral(NSLocalizedString("The diagram is not valid.", comment: "Mermaid diagram error"))),
-            limit: \(javaScriptStringLiteral(NSLocalizedString("The diagram is too large to draw.", comment: "Mermaid diagram error")))
+            'unsupported-diagram': \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("This diagram type is not supported.", comment: "Mermaid diagram error"))),
+            syntax: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("The diagram has a syntax error.", comment: "Mermaid diagram error"))),
+            semantic: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("The diagram is not valid.", comment: "Mermaid diagram error"))),
+            limit: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("The diagram is too large to draw.", comment: "Mermaid diagram error")))
         },
-        generic: \(javaScriptStringLiteral(NSLocalizedString("The diagram could not be drawn.", comment: "Mermaid diagram error"))),
-        position: \(javaScriptStringLiteral(NSLocalizedString("Line %d, column %d", comment: "Position of a Mermaid diagram error: line, then column"))),
-        empty: \(javaScriptStringLiteral(NSLocalizedString("This diagram is empty.", comment: "Shown for a Mermaid code block with no source"))),
-        emptyHint: \(javaScriptStringLiteral(NSLocalizedString("Empty diagram. Click to add Mermaid source.", comment: "Edit-mode placeholder for a Mermaid code block with no source"))),
-        unavailable: \(javaScriptStringLiteral(NSLocalizedString("Mermaid renderer is unavailable.\n\n", comment: "Mermaid rendering error"))).trim(),
-        zoomOut: \(javaScriptStringLiteral(NSLocalizedString("Zoom Out", comment: "Mermaid diagram control"))),
-        zoomIn: \(javaScriptStringLiteral(NSLocalizedString("Zoom In", comment: "Mermaid diagram control"))),
-        resetZoom: \(javaScriptStringLiteral(NSLocalizedString("Reset zoom", comment: "Mermaid diagram control"))),
-        copy: \(javaScriptStringLiteral(NSLocalizedString("Copy", comment: "Mermaid diagram copy button"))),
-        copied: \(javaScriptStringLiteral(NSLocalizedString("Copied", comment: "Mermaid diagram copy confirmation")))
+        generic: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("The diagram could not be drawn.", comment: "Mermaid diagram error"))),
+        position: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Line %d, column %d", comment: "Position of a Mermaid diagram error: line, then column"))),
+        empty: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("This diagram is empty.", comment: "Shown for a Mermaid code block with no source"))),
+        emptyHint: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Empty diagram. Click to add Mermaid source.", comment: "Edit-mode placeholder for a Mermaid code block with no source"))),
+        unavailable: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Mermaid renderer is unavailable.\n\n", comment: "Mermaid rendering error"))).trim(),
+        zoomOut: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Zoom Out", comment: "Mermaid diagram control"))),
+        zoomIn: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Zoom In", comment: "Mermaid diagram control"))),
+        resetZoom: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Reset zoom", comment: "Mermaid diagram control"))),
+        copy: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Copy", comment: "Mermaid diagram copy button"))),
+        copied: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Copied", comment: "Mermaid diagram copy confirmation")))
     }
     """
 
@@ -135,7 +136,7 @@ nonisolated extension MarkdownHTML {
         node.dataset.mmUnavailable = '1';
         // Same layout as showError: no trailing line break under the source.
         node.textContent = \(javaScriptStringLiteral(
-            NSLocalizedString(
+            PreviewPreferencesStore.localizedCore(
                 "Mermaid renderer is unavailable.\n\n",
                 comment: "Mermaid rendering error"
             )
@@ -230,7 +231,10 @@ nonisolated extension MarkdownHTML {
                     // A unique prefix keeps each diagram's accessible title and
                     // description IDs apart.
                     const options = Object.assign({ idPrefix: 'mdp-diagram-' + (++renderCount) + '-' }, batchOptions);
-                    node.innerHTML = pele.render(node.__mdSrc, options).svg;
+                    const rawSVG = pele.render(node.__mdSrc, options).svg;
+                    node.innerHTML = (typeof DOMPurify !== 'undefined' && DOMPurify.sanitize)
+                        ? DOMPurify.sanitize(rawSVG, { USE_PROFILES: { svg: true, svgFilters: true } })
+                        : '';
                     svg = node.querySelector('svg');
                 } catch (err) {
                     showError(figure, node, errorMessage(err));
@@ -594,14 +598,19 @@ nonisolated extension MarkdownHTML {
         }
     """
 
+    private static let cachedSafePeleVendorJS: String? = {
+        guard let vendorJS = bundledVendorResource("pele.global", ext: "js", subdir: "Vendor/Pele") else {
+            return nil
+        }
+        return vendorJS.replacingOccurrences(of: "</script", with: "<\\/script", options: [.caseInsensitive])
+    }()
+
     static func mermaidScript(mode: VendorLoading) -> VendorEmission {
-        guard bundledVendorURL("pele.global", ext: "js", subdir: "Vendor/Pele") != nil else {
+        guard let safeVendor = cachedSafePeleVendorJS else {
             return VendorEmission(head: mermaidFallbackScript)
         }
         switch mode {
         case .inline:
-            let vendorJS = bundledVendorResource("pele.global", ext: "js", subdir: "Vendor/Pele") ?? ""
-            let safeVendor = vendorJS.replacingOccurrences(of: "</script", with: "<\\/script")
             return VendorEmission(
                 body: """
                 <script>

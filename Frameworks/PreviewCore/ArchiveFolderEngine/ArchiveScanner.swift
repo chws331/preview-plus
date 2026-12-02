@@ -14,18 +14,18 @@ public enum ArchiveScanError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .libraryUnavailable:
-            return NSLocalizedString(
+            return PreviewPreferencesStore.localizedCore(
                 "Archive preview is unavailable on this system.",
                 comment: "Archive preview libarchive load failure"
             )
         case .encryptedHeaders:
-            return NSLocalizedString(
+            return PreviewPreferencesStore.localizedCore(
                 "This archive is password-protected and its file list is encrypted.",
                 comment: "Encrypted archive header message"
             )
         case .unreadableArchive(let detail):
             if detail.isEmpty {
-                return NSLocalizedString(
+                return PreviewPreferencesStore.localizedCore(
                     "Unable to read archive contents.",
                     comment: "Generic unreadable archive error"
                 )
@@ -61,7 +61,8 @@ public enum ArchiveScanner {
     private static let fileTypeMask: mode_t = 0o170000
     private static let directoryFileType: mode_t = 0o040000
     private static let readBlockSize = 65_536
-    private static let maxRawStreamMeasureBytes = 64 * 1024 * 1024
+    private static let maxRawStreamMeasureBytes = 4 * 1024 * 1024
+    private static let maxContainerSkipBytes: Int64 = 256 * 1024 * 1024
 
     private struct LibArchiveSymbols: @unchecked Sendable {
         let readNew: @convention(c) () -> OpaquePointer?
@@ -115,6 +116,7 @@ public enum ArchiveScanner {
                 let entryMtime = symbol("archive_entry_mtime", as: (@convention(c) (OpaquePointer?) -> time_t).self),
                 let entryMtimeIsSet = symbol("archive_entry_mtime_is_set", as: (@convention(c) (OpaquePointer?) -> CInt).self)
             else {
+                dlclose(handle)
                 return nil
             }
 
@@ -171,13 +173,20 @@ public enum ArchiveScanner {
         let archiveModifiedDate = resourceValues?.contentModificationDate
 
         if format.isSingleFileCompression {
-            if let containerResult = try? scanContainer(
-                url: url,
-                format: format,
-                archiveFileSize: archiveFileSize,
-                lib: lib
-            ), !containerResult.rawEntries.isEmpty {
-                return containerResult
+            do {
+                let containerResult = try scanContainer(
+                    url: url,
+                    format: format,
+                    archiveFileSize: archiveFileSize,
+                    lib: lib
+                )
+                if !containerResult.rawEntries.isEmpty {
+                    return containerResult
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Fall back to raw single-stream inspection when container parsing fails.
             }
             return try scanRawCompressedStream(
                 url: url,
@@ -219,6 +228,14 @@ public enum ArchiveScanner {
 
         var entries: [ArchiveRawEntry] = []
         var isTruncated = false
+        var cumulativeSkippedBytes: Int64 = 0
+        let usesStreamingDecompressionSkip: Bool
+        switch format {
+        case .tarGzip, .tarBzip2, .tarXZ, .gzip, .bzip2, .xz:
+            usesStreamingDecompressionSkip = true
+        case .zip, .rar, .sevenZip, .tar:
+            usesStreamingDecompressionSkip = false
+        }
 
         while true {
             try Task.checkCancellation()
@@ -232,6 +249,7 @@ public enum ArchiveScanner {
                 if entries.isEmpty {
                     throw classifiedError(from: archive, lib: lib)
                 }
+                isTruncated = true
                 break
             }
 
@@ -242,11 +260,14 @@ public enum ArchiveScanner {
                 break
             }
 
+            let entrySizeIsSet = lib.entrySizeIsSet(entry) != 0
+            let rawEntrySize = entrySizeIsSet ? max(0, lib.entrySize(entry)) : 0
+
             if let path = decodeEntryPath(entry, lib: lib), !path.isEmpty {
                 let fileType = lib.entryFiletype(entry) & fileTypeMask
                 let isDir = fileType == directoryFileType || path.hasSuffix("/") || path.hasSuffix("\\")
-                let uncompressedSize: Int64? = lib.entrySizeIsSet(entry) != 0
-                    ? max(0, lib.entrySize(entry))
+                let uncompressedSize: Int64? = entrySizeIsSet
+                    ? rawEntrySize
                     : (isDir ? nil : 0)
                 let modifiedDate: Date? = lib.entryMtimeIsSet(entry) != 0
                     ? Date(timeIntervalSince1970: TimeInterval(lib.entryMtime(entry)))
@@ -263,7 +284,29 @@ public enum ArchiveScanner {
                 ))
             }
 
-            _ = lib.dataSkip(archive)
+            if usesStreamingDecompressionSkip {
+                if entrySizeIsSet, rawEntrySize > maxContainerSkipBytes - cumulativeSkippedBytes {
+                    isTruncated = true
+                    break
+                }
+                let budgetRemaining = maxContainerSkipBytes - cumulativeSkippedBytes
+                let skipResult = try skipEntryData(
+                    archive: archive,
+                    lib: lib,
+                    budgetRemaining: budgetRemaining
+                )
+                cumulativeSkippedBytes += skipResult.skippedBytes
+                if skipResult.budgetExceeded {
+                    isTruncated = true
+                    break
+                }
+            } else {
+                let skipStatus = lib.dataSkip(archive)
+                if skipStatus != archiveOK && skipStatus != archiveWarn {
+                    isTruncated = true
+                    break
+                }
+            }
         }
 
         return ArchiveScanResult(
@@ -272,6 +315,28 @@ public enum ArchiveScanner {
             rawEntries: entries,
             isTruncated: isTruncated
         )
+    }
+
+    private static func skipEntryData(
+        archive: OpaquePointer,
+        lib: LibArchiveSymbols,
+        budgetRemaining: Int64
+    ) throws -> (skippedBytes: Int64, budgetExceeded: Bool) {
+        var skipped: Int64 = 0
+        var buffer = [UInt8](repeating: 0, count: readBlockSize)
+        while true {
+            try Task.checkCancellation()
+            let bytesRead = buffer.withUnsafeMutableBytes { rawBuffer in
+                lib.readData(archive, rawBuffer.baseAddress, rawBuffer.count)
+            }
+            if bytesRead <= 0 {
+                return (skipped, false)
+            }
+            skipped += Int64(bytesRead)
+            if skipped > budgetRemaining {
+                return (skipped, true)
+            }
+        }
     }
 
     private static func scanRawCompressedStream(

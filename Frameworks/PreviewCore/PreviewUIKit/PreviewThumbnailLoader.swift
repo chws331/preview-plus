@@ -9,19 +9,25 @@ import UniformTypeIdentifiers
 
 @MainActor
 public final class PreviewThumbnailLoader {
+    private struct InFlightEntry {
+        let request: QLThumbnailGenerator.Request
+        var completions: [@MainActor (NSImage) -> Void]
+    }
+
     private var typeIconCache: [String: NSImage] = [:]
     private let thumbnailCache: NSCache<NSURL, NSImage> = {
         let cache = NSCache<NSURL, NSImage>()
         cache.countLimit = 512
+        cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
-    private var inFlightRequests: [URL: QLThumbnailGenerator.Request] = [:]
+    private var inFlightRequests: [URL: InFlightEntry] = [:]
 
     public init() {}
 
     public func cancelAll() {
-        for request in inFlightRequests.values {
-            QLThumbnailGenerator.shared.cancel(request)
+        for entry in inFlightRequests.values {
+            QLThumbnailGenerator.shared.cancel(entry.request)
         }
         inFlightRequests.removeAll()
     }
@@ -34,12 +40,16 @@ public final class PreviewThumbnailLoader {
         }
 
         if node.isPackage, let url = node.fileURL {
-            if let cached = thumbnailCache.object(forKey: url as NSURL) {
+            if allowsThumbnails, let cached = thumbnailCache.object(forKey: url as NSURL) {
                 return cached
             }
-            let image = NSWorkspace.shared.icon(forFile: url.path)
+            let rawIcon = NSWorkspace.shared.icon(forFile: url.path)
+            let image = (rawIcon.copy() as? NSImage) ?? rawIcon
             image.size = NSSize(width: pointSize, height: pointSize)
-            thumbnailCache.setObject(image, forKey: url as NSURL)
+            if allowsThumbnails {
+                let cost = Int(pointSize * pointSize * 16)
+                thumbnailCache.setObject(image, forKey: url as NSURL, cost: cost)
+            }
             return image
         }
 
@@ -50,7 +60,8 @@ public final class PreviewThumbnailLoader {
             return cached
         }
 
-        let icon = NSWorkspace.shared.icon(for: resolvedType)
+        let rawIcon = NSWorkspace.shared.icon(for: resolvedType)
+        let icon = (rawIcon.copy() as? NSImage) ?? rawIcon
         icon.size = NSSize(width: pointSize, height: pointSize)
         typeIconCache[cacheKey] = icon
         return icon
@@ -79,7 +90,11 @@ public final class PreviewThumbnailLoader {
             return
         }
 
-        guard inFlightRequests[url] == nil else { return }
+        if var existing = inFlightRequests[url] {
+            existing.completions.append(completion)
+            inFlightRequests[url] = existing
+            return
+        }
 
         let targetSize = CGSize(width: pointSize * 2, height: pointSize * 2)
         let request = QLThumbnailGenerator.Request(
@@ -89,20 +104,23 @@ public final class PreviewThumbnailLoader {
             representationTypes: .thumbnail
         )
         request.iconMode = true
-        inFlightRequests[url] = request
+        inFlightRequests[url] = InFlightEntry(request: request, completions: [completion])
 
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self] representation, _ in
             let cgImage = representation?.cgImage
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                guard self.inFlightRequests.removeValue(forKey: url) != nil else { return }
+                guard let entry = self.inFlightRequests.removeValue(forKey: url) else { return }
                 guard let cgImage else { return }
                 let nsImage = NSImage(
                     cgImage: cgImage,
                     size: NSSize(width: pointSize, height: pointSize)
                 )
-                self.thumbnailCache.setObject(nsImage, forKey: url as NSURL)
-                completion(nsImage)
+                let cost = cgImage.bytesPerRow * cgImage.height
+                self.thumbnailCache.setObject(nsImage, forKey: url as NSURL, cost: cost)
+                for cb in entry.completions {
+                    cb(nsImage)
+                }
             }
         }
     }

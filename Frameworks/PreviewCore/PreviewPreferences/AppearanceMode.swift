@@ -20,8 +20,8 @@ public enum AppearanceMode: String, CaseIterable, Codable, Sendable {
     public static let defaultMode: Self = .automatic
 
     public static var current: Self {
-        get { read(from: PreviewPreferencesStore.sharedDefaults()) }
-        set { write(newValue, to: PreviewPreferencesStore.sharedDefaults()) }
+        get { read(from: PreviewPreferencesStore.storageDefaults()) }
+        set { write(newValue, to: PreviewPreferencesStore.storageDefaults()) }
     }
 
     public static func read(from defaults: UserDefaults?) -> Self {

@@ -8,6 +8,12 @@ import PreviewCore
 
 @MainActor
 final class SQLitePreviewView: NSView {
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
     private let headerBar = PreviewHeaderBarView()
     private let splitView = NSSplitView()
 
@@ -28,6 +34,7 @@ final class SQLitePreviewView: NSView {
     private var maxRows = 500
     private var currentPalette: ResolvedThemePalette?
     private var queryTask: Task<Void, Never>?
+    private var isApplyingProgrammaticSelection = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -52,7 +59,7 @@ final class SQLitePreviewView: NSView {
 
         // Left: Table list
         let tableCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SQLite.TableName"))
-        tableCol.title = NSLocalizedString("Tables", comment: "SQLite tables column")
+        tableCol.title = PreviewPreferencesStore.localizedCore("Tables", comment: "SQLite tables column")
         tableCol.width = 165
         tableCol.minWidth = 120
         tablesListView.addTableColumn(tableCol)
@@ -169,11 +176,9 @@ final class SQLitePreviewView: NSView {
         appearance = AppearanceMode.current.preferredNSAppearance
 
         let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        let sizeText = formatter.string(fromByteCount: fileSize)
+        let sizeText = Self.byteFormatter.string(fromByteCount: fileSize)
         let tableCountText = String.localizedStringWithFormat(
-            NSLocalizedString("%d tables", comment: "SQLite table count"),
+            PreviewPreferencesStore.localizedCore("%d tables", comment: "SQLite table count"),
             tables.count
         )
 
@@ -192,10 +197,12 @@ final class SQLitePreviewView: NSView {
 
         tablesListView.reloadData()
         if !tables.isEmpty {
+            isApplyingProgrammaticSelection = true
             tablesListView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            isApplyingProgrammaticSelection = false
             applyQueryResult(initialQuery, for: tables[0])
         } else {
-            schemaLabel.stringValue = NSLocalizedString("No user tables found", comment: "Empty SQLite DB")
+            schemaLabel.stringValue = PreviewPreferencesStore.localizedCore("No user tables found", comment: "Empty SQLite DB")
             applyQueryResult(nil, for: nil)
         }
         splitView.setPosition(185, ofDividerAt: 0)
@@ -213,7 +220,7 @@ final class SQLitePreviewView: NSView {
         if let result, result.isTruncated {
             truncationBanner.configure(
                 customMessage: String(
-                    format: NSLocalizedString("Showing the first %d rows", comment: "Row limit banner"),
+                    format: PreviewPreferencesStore.localizedCore("Showing the first %d rows", comment: "Row limit banner"),
                     result.rows.count
                 )
             )
@@ -241,15 +248,20 @@ final class SQLitePreviewView: NSView {
         rowsTableView.reloadData()
     }
 
+    func cancelPendingQueries() {
+        queryTask?.cancel()
+        queryTask = nil
+    }
+
     private func loadTable(at index: Int) {
         guard tables.indices.contains(index), let url = databaseURL else { return }
         let table = tables[index]
         let limit = maxRows
         queryTask?.cancel()
         queryTask = Task { [weak self] in
-            let result = try? await Task.detached(priority: .userInitiated) {
+            let result = try? await BackgroundWork.run(priority: .userInitiated) {
                 try SQLiteReader.previewTable(named: table.name, at: url, maxRows: limit)
-            }.value
+            }
             guard !Task.isCancelled, let self else { return }
             self.applyQueryResult(result, for: table)
         }
@@ -280,7 +292,8 @@ extension SQLitePreviewView: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        guard let source = notification.object as? NSTableView, source === tablesListView else { return }
+        guard !isApplyingProgrammaticSelection,
+              let source = notification.object as? NSTableView, source === tablesListView else { return }
         let row = tablesListView.selectedRow
         if row >= 0 {
             loadTable(at: row)

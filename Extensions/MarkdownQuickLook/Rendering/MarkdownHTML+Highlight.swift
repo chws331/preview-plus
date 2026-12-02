@@ -243,8 +243,16 @@ nonisolated extension MarkdownHTML {
     }
     """
 
+    private static let cachedHighlightScriptTag: String = {
+        guard let js = bundledVendorResource("highlight.min", ext: "js", subdir: "Vendor/Highlight") else {
+            return ""
+        }
+        let safeJS = js.replacingOccurrences(of: "</script", with: "<\\/script", options: [.caseInsensitive])
+        return "<script>\(safeJS)</script>"
+    }()
+
     static func highlightHead(mode: VendorLoading) -> VendorEmission {
-        guard bundledVendorURL("highlight.min", ext: "js", subdir: "Vendor/Highlight") != nil else {
+        guard !cachedHighlightScriptTag.isEmpty else {
             return VendorEmission()
         }
         let initScript = """
@@ -265,11 +273,9 @@ nonisolated extension MarkdownHTML {
 
         switch mode {
         case .inline:
-            let js = bundledVendorResource("highlight.min", ext: "js", subdir: "Vendor/Highlight") ?? ""
-            let safeJS = js.replacingOccurrences(of: "</script", with: "<\\/script")
             return VendorEmission(
                 body: """
-                <script>\(safeJS)</script>
+                \(cachedHighlightScriptTag)
                 \(initScript)
                 """
             )

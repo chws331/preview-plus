@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import PreviewCore
 
 enum StructuredValueKind: String, Equatable, Sendable {
     case object
@@ -36,9 +37,9 @@ enum StructuredDataError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .invalidJSON:
-            return NSLocalizedString("Unable to parse JSON structure.", comment: "Invalid JSON")
+            return PreviewPreferencesStore.localizedCore("Unable to parse JSON structure.", comment: "Invalid JSON")
         case .invalidPropertyList:
-            return NSLocalizedString("Unable to parse Property List.", comment: "Invalid plist")
+            return PreviewPreferencesStore.localizedCore("Unable to parse Property List.", comment: "Invalid plist")
         }
     }
 }
@@ -48,11 +49,25 @@ final class StructuredDataNode: @unchecked Sendable {
     let keyPath: String
     let kind: StructuredValueKind
     let displayValue: String
-    let rawCopyString: String
     let childCount: Int
 
     private let rawContainer: Any?
+    private let rawLeafData: Data?
+    private let staticCopyString: String?
     private var materializedChildren: [StructuredDataNode]?
+
+    var rawCopyString: String {
+        if let staticCopyString {
+            return staticCopyString
+        }
+        if let rawLeafData {
+            return rawLeafData.base64EncodedString()
+        }
+        if let rawContainer, let snippet = Self.jsonSnippet(from: rawContainer) {
+            return snippet
+        }
+        return displayValue
+    }
 
     var isExpandable: Bool {
         childCount > 0
@@ -76,56 +91,67 @@ final class StructuredDataNode: @unchecked Sendable {
             self.childCount = dict.count
             self.displayValue = "{ \(dict.count) \(dict.count == 1 ? "key" : "keys") }"
             self.rawContainer = dict
-            self.rawCopyString = Self.jsonSnippet(from: dict) ?? self.displayValue
+            self.rawLeafData = nil
+            self.staticCopyString = nil
         } else if let array = value as? [Any] {
             self.kind = .array
             self.childCount = array.count
             self.displayValue = "[ \(array.count) \(array.count == 1 ? "item" : "items") ]"
             self.rawContainer = array
-            self.rawCopyString = Self.jsonSnippet(from: array) ?? self.displayValue
+            self.rawLeafData = nil
+            self.staticCopyString = nil
         } else if value is NSNull {
             self.kind = .null
             self.childCount = 0
             self.displayValue = "null"
             self.rawContainer = nil
-            self.rawCopyString = "null"
+            self.rawLeafData = nil
+            self.staticCopyString = "null"
         } else if let bool = Self.extractBoolean(value) {
             self.kind = .boolean
             self.childCount = 0
-            self.displayValue = bool ? "true" : "false"
+            let text = bool ? "true" : "false"
+            self.displayValue = text
             self.rawContainer = nil
-            self.rawCopyString = self.displayValue
+            self.rawLeafData = nil
+            self.staticCopyString = text
         } else if let number = value as? NSNumber {
             self.kind = .number
             self.childCount = 0
             self.displayValue = number.stringValue
             self.rawContainer = nil
-            self.rawCopyString = number.stringValue
+            self.rawLeafData = nil
+            self.staticCopyString = number.stringValue
         } else if let str = value as? String {
             self.kind = .string
             self.childCount = 0
             self.displayValue = "\"\(str)\""
             self.rawContainer = nil
-            self.rawCopyString = str
+            self.rawLeafData = nil
+            self.staticCopyString = str
         } else if let date = value as? Date {
             self.kind = .date
             self.childCount = 0
-            let formatted = ISO8601DateFormatter().string(from: date)
+            let formatted = date.ISO8601Format()
             self.displayValue = formatted
             self.rawContainer = nil
-            self.rawCopyString = formatted
+            self.rawLeafData = nil
+            self.staticCopyString = formatted
         } else if let data = value as? Data {
             self.kind = .data
             self.childCount = 0
             self.displayValue = "<\(data.count) bytes>"
             self.rawContainer = nil
-            self.rawCopyString = data.base64EncodedString()
+            self.rawLeafData = data
+            self.staticCopyString = nil
         } else {
             self.kind = .string
             self.childCount = 0
-            self.displayValue = String(describing: value)
+            let text = String(describing: value)
+            self.displayValue = text
             self.rawContainer = nil
-            self.rawCopyString = self.displayValue
+            self.rawLeafData = nil
+            self.staticCopyString = text
         }
     }
 
@@ -174,11 +200,12 @@ final class StructuredDataNode: @unchecked Sendable {
     // MARK: - Parsers
 
     static func parseJSON(data: Data) throws -> StructuredDataNode {
-        if let direct = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
+        let payload = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
+        if let direct = try? JSONSerialization.jsonObject(with: payload, options: [.fragmentsAllowed]) {
             return StructuredDataNode(key: "root", keyPath: "$", value: direct)
         }
         // Fallback for JSONC (strip // and /* */ comments + trailing commas outside strings)
-        guard let text = String(data: data, encoding: .utf8) else {
+        guard let text = String(data: payload, encoding: .utf8) else {
             throw StructuredDataError.invalidJSON
         }
         let stripped = stripJSONCommentsAndTrailingCommas(text)
@@ -259,8 +286,20 @@ final class StructuredDataNode: @unchecked Sendable {
 
             if c == "," {
                 var j = i + 1
-                while j < count && (chars[j] == " " || chars[j] == "\t" || chars[j] == "\n" || chars[j] == "\r") {
-                    j += 1
+                while j < count {
+                    let next = chars[j]
+                    if next == " " || next == "\t" || next == "\n" || next == "\r" {
+                        j += 1
+                    } else if next == "/" && j + 1 < count && chars[j + 1] == "/" {
+                        j += 2
+                        while j < count && chars[j] != "\n" { j += 1 }
+                    } else if next == "/" && j + 1 < count && chars[j + 1] == "*" {
+                        j += 2
+                        while j + 1 < count && !(chars[j] == "*" && chars[j + 1] == "/") { j += 1 }
+                        j = min(count, j + 2)
+                    } else {
+                        break
+                    }
                 }
                 if j < count && (chars[j] == "]" || chars[j] == "}") {
                     i += 1

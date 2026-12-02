@@ -8,6 +8,13 @@ import SwiftUI
 
 struct GeneralSettingsView: View {
     @Bindable private var model = SettingsModel.shared
+    @State private var showResetConfirmation = false
+
+    private static let binaryByteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .binary
+        return formatter
+    }()
 
     private var appVersionText: String {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.1"
@@ -16,66 +23,75 @@ struct GeneralSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(L("General"))
-                .font(.title2.bold())
-
-            Form {
-                LabeledContent(columnLabel("Max File Preview Size")) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Picker(columnLabel("Max File Preview Size"), selection: $model.limits.maxTextPreviewBytes) {
-                            ForEach(PreviewLimitsSetting.textBytePresets, id: \.self) { bytes in
-                                Text(formattedBytes(bytes)).tag(bytes)
-                            }
+        Form {
+            Section {
+                LabeledContent {
+                    Picker(L("Max File Preview Size"), selection: $model.limits.maxTextPreviewBytes) {
+                        ForEach(PreviewLimitsSetting.textBytePresets, id: \.self) { bytes in
+                            Text(formattedBytes(bytes)).tag(bytes)
                         }
+                    }
+                    .labelsHidden()
+                } label: {
+                    Text(L("Max File Preview Size"))
+                    Text(L("Files larger than this cap preview only the beginning to stay within Quick Look memory limits."))
+                }
+            }
+
+            Section(L("Row Limits")) {
+                let dataRowsTitle = String(format: L("TSV / JSONL Max Rows: %d"), model.limits.maxDataTableRows)
+                LabeledContent(dataRowsTitle) {
+                    Stepper(dataRowsTitle, value: $model.limits.maxDataTableRows, in: 100...10_000, step: 100)
                         .labelsHidden()
-                        .frame(width: 180)
-                        SettingsCaption(L("Files larger than this cap read only the leading bytes with FileHandle to stay well within Quick Look memory limits."))
-                    }
                 }
-                .settingsGroupGap()
 
-                LabeledContent(columnLabel("Row Limits")) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Stepper(value: $model.limits.maxDataTableRows, in: 100...10_000, step: 100) {
-                            Text(String(format: L("CSV / TSV / JSONL Max Rows: %d"), model.limits.maxDataTableRows))
-                        }
-
-                        Stepper(value: $model.limits.maxSQLitePreviewRows, in: 50...5_000, step: 50) {
-                            Text(String(format: L("SQLite Max Rows per Table: %d"), model.limits.maxSQLitePreviewRows))
-                        }
-                    }
+                let sqliteRowsTitle = String(format: L("SQLite Max Rows per Table: %d"), model.limits.maxSQLitePreviewRows)
+                LabeledContent(sqliteRowsTitle) {
+                    Stepper(sqliteRowsTitle, value: $model.limits.maxSQLitePreviewRows, in: 50...5_000, step: 50)
+                        .labelsHidden()
                 }
-                .settingsGroupGap()
+            }
 
-                LabeledContent(columnLabel("Reset")) {
-                    VStack(alignment: .leading, spacing: 6) {
+            Section(L("Reset")) {
+                LabeledContent {
+                    Button(L("Reset All Preferences"), role: .destructive) {
+                        showResetConfirmation = true
+                    }
+                    .confirmationDialog(
+                        L("Reset All Preferences?"),
+                        isPresented: $showResetConfirmation,
+                        titleVisibility: .visible
+                    ) {
                         Button(L("Reset All Preferences"), role: .destructive) {
                             model.resetAllSettings()
                         }
-                        SettingsCaption(L("Closing this window terminates Preview Plus completely so zero background memory is used."))
+                        Button(L("Cancel"), role: .cancel) {}
+                    } message: {
+                        Text(L("This restores all Quick Look settings, theme customizations, and approved link schemes to their defaults."))
                     }
+                } label: {
+                    Text(L("Reset All Preferences"))
+                    Text(L("This restores all Quick Look settings, theme customizations, and approved link schemes to their defaults."))
                 }
             }
-            .formStyle(.columns)
 
-            Divider()
-
-            HStack {
-                Text(appVersionText)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("Zero-Bloat Quick Look Architecture")
-                    .font(.footnote)
-                    .foregroundStyle(.tertiary)
+            Section {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(appVersionText)
+                        .font(.subheadline.weight(.medium))
+                    Text(L("Closing this window terminates Preview Plus completely so zero background memory is used."))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
             }
         }
+        .formStyle(.grouped)
     }
 
     private func formattedBytes(_ bytes: Int) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        return formatter.string(fromByteCount: Int64(bytes))
+        Self.binaryByteFormatter.string(fromByteCount: Int64(bytes))
     }
 }

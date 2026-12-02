@@ -206,7 +206,7 @@ public final class TruncationBannerView: NSView {
         let shown = formatter.string(fromByteCount: Int64(displayedBytes))
         let total = formatter.string(fromByteCount: totalBytes)
         messageLabel.stringValue = String(
-            format: NSLocalizedString(
+            format: PreviewPreferencesStore.localizedCore(
                 "Large file — previewing the first %@ of %@",
                 comment: "Truncated large file banner"
             ),
@@ -228,6 +228,7 @@ public final class PreviewHeaderBarView: NSView {
     private let subtitleLabel = NSTextField(labelWithString: "")
     public let trailingStack = NSStackView()
     private let separator = NSBox()
+    private var currentPalette: ResolvedThemePalette?
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -236,12 +237,16 @@ public final class PreviewHeaderBarView: NSView {
 
         badgeContainer.translatesAutoresizingMaskIntoConstraints = false
         badgeContainer.wantsLayer = true
-        badgeContainer.layer?.cornerRadius = 5
-        badgeContainer.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.14).cgColor
+        badgeContainer.layer?.cornerRadius = 4
+        badgeContainer.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+        badgeContainer.setContentCompressionResistancePriority(.required, for: .horizontal)
+        badgeContainer.setContentHuggingPriority(.required, for: .horizontal)
 
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        badgeLabel.font = NSFont.systemFont(ofSize: 10, weight: .bold)
-        badgeLabel.textColor = .controlAccentColor
+        badgeLabel.font = NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold)
+        badgeLabel.textColor = .secondaryLabelColor
+        badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         badgeContainer.addSubview(badgeLabel)
 
@@ -250,13 +255,20 @@ public final class PreviewHeaderBarView: NSView {
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        let titleRow = NSStackView(views: [titleLabel, badgeContainer])
+        titleRow.translatesAutoresizingMaskIntoConstraints = false
+        titleRow.orientation = .horizontal
+        titleRow.alignment = .centerY
+        titleRow.spacing = 7
+        titleRow.detachesHiddenViews = true
+
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = NSFont.systemFont(ofSize: 11)
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let textStack = NSStackView(views: [titleLabel, subtitleLabel])
+        let textStack = NSStackView(views: [titleRow, subtitleLabel])
         textStack.translatesAutoresizingMaskIntoConstraints = false
         textStack.orientation = .vertical
         textStack.alignment = .leading
@@ -266,11 +278,12 @@ public final class PreviewHeaderBarView: NSView {
         trailingStack.orientation = .horizontal
         trailingStack.alignment = .centerY
         trailingStack.spacing = 6
+        trailingStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        trailingStack.setContentHuggingPriority(.required, for: .horizontal)
 
         separator.translatesAutoresizingMaskIntoConstraints = false
         separator.boxType = .separator
 
-        addSubview(badgeContainer)
         addSubview(textStack)
         addSubview(trailingStack)
         addSubview(separator)
@@ -278,17 +291,14 @@ public final class PreviewHeaderBarView: NSView {
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 46),
 
-            badgeLabel.leadingAnchor.constraint(equalTo: badgeContainer.leadingAnchor, constant: 7),
-            badgeLabel.trailingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: -7),
-            badgeLabel.topAnchor.constraint(equalTo: badgeContainer.topAnchor, constant: 3),
-            badgeLabel.bottomAnchor.constraint(equalTo: badgeContainer.bottomAnchor, constant: -3),
+            badgeLabel.leadingAnchor.constraint(equalTo: badgeContainer.leadingAnchor, constant: 6),
+            badgeLabel.trailingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: -6),
+            badgeLabel.topAnchor.constraint(equalTo: badgeContainer.topAnchor, constant: 2),
+            badgeLabel.bottomAnchor.constraint(equalTo: badgeContainer.bottomAnchor, constant: -2),
 
-            badgeContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            badgeContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            textStack.leadingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: 9),
+            textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingStack.leadingAnchor, constant: -8),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingStack.leadingAnchor, constant: -12),
 
             trailingStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             trailingStack.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -304,15 +314,32 @@ public final class PreviewHeaderBarView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        guard currentPalette == nil else { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            badgeContainer.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+        }
+    }
+
     public func configure(badge: String, title: String, subtitle: String, palette: ResolvedThemePalette? = nil) {
+        currentPalette = palette
         badgeLabel.stringValue = badge
+        badgeContainer.isHidden = badge.isEmpty
         titleLabel.stringValue = title
         subtitleLabel.stringValue = subtitle
         if let palette {
             titleLabel.textColor = palette.text
             subtitleLabel.textColor = palette.secondaryText
-            badgeLabel.textColor = palette.link
-            badgeContainer.layer?.backgroundColor = palette.link.withAlphaComponent(0.14).cgColor
+            badgeLabel.textColor = palette.secondaryText
+            badgeContainer.layer?.backgroundColor = palette.separator.cgColor
+        } else {
+            titleLabel.textColor = .labelColor
+            subtitleLabel.textColor = .secondaryLabelColor
+            badgeLabel.textColor = .secondaryLabelColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                badgeContainer.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+            }
         }
     }
 }

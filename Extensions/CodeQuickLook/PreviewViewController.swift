@@ -29,36 +29,38 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         assert(QuickLookFirstResponderPolicy.claimsFirstResponderOnLoad == false)
         try IgnoredExtensionsSetting.guardNotIgnored(url: url, group: .code)
 
-        let maxBytes = PreviewLimitsSetting.current.maxTextPreviewBytes
-        let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: maxBytes)
-        if BoundedFileReader.looksBinary(readResult.data) {
-            throw CocoaError(.featureUnsupported)
-        }
-
         loadViewIfNeeded()
-        let source = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
+        let maxBytes = PreviewLimitsSetting.current.maxTextPreviewBytes
         let descriptor = CodeLanguageCatalog.descriptor(for: url)
         let settings = CodePreviewSettings.current
         let scheme = AppearanceMode.current.resolvedColorScheme(for: view.effectiveAppearance)
         let palette = ThemeColorsSetting.current.resolvedPalette(for: scheme)
 
-        let highlightResult = await Task.detached(priority: .userInitiated) {
-            CodeSyntaxHighlighter.highlight(
+        let payload = try await BackgroundWork.run(priority: .userInitiated) { () throws -> (readResult: BoundedFileReadResult, source: String, highlightResult: CodeHighlightResult) in
+            try Task.checkCancellation()
+            let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: maxBytes)
+            if BoundedFileReader.looksBinary(readResult.data) {
+                throw CocoaError(.featureUnsupported)
+            }
+            try Task.checkCancellation()
+            let source = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
+            let highlightResult = CodeSyntaxHighlighter.highlight(
                 source: source,
                 descriptor: descriptor,
                 palette: palette,
                 fontSize: CGFloat(settings.fontSize),
                 tabWidth: settings.tabWidth
             )
-        }.value
+            return (readResult, source, highlightResult)
+        }
 
         preferredContentSize = CodePreviewView.preferredSize
         previewView.display(
             url: url,
-            source: source,
+            source: payload.source,
             descriptor: descriptor,
-            highlightResult: highlightResult,
-            readResult: readResult,
+            highlightResult: payload.highlightResult,
+            readResult: payload.readResult,
             palette: palette,
             settings: settings
         )

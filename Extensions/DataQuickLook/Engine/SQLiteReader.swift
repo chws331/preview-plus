@@ -5,6 +5,7 @@
 
 import Darwin
 import Foundation
+import PreviewCore
 
 enum SQLiteCellValue: Equatable, Sendable {
     case null
@@ -55,14 +56,14 @@ enum SQLiteReaderError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .libraryUnavailable:
-            return NSLocalizedString("SQLite library is unavailable on this system.", comment: "SQLite load error")
+            return PreviewPreferencesStore.localizedCore("SQLite library is unavailable on this system.", comment: "SQLite load error")
         case .openFailed(let detail):
             return detail.isEmpty
-                ? NSLocalizedString("Unable to open SQLite database.", comment: "SQLite open error")
+                ? PreviewPreferencesStore.localizedCore("Unable to open SQLite database.", comment: "SQLite open error")
                 : detail
         case .queryFailed(let detail):
             return detail.isEmpty
-                ? NSLocalizedString("Unable to query SQLite database.", comment: "SQLite query error")
+                ? PreviewPreferencesStore.localizedCore("Unable to query SQLite database.", comment: "SQLite query error")
                 : detail
         }
     }
@@ -82,6 +83,10 @@ enum SQLiteReader {
     private static let sqliteText: CInt = 3
     private static let sqliteBlob: CInt = 4
     private static let sqliteNull: CInt = 5
+
+    private static let maxTextCellBytes = 32 * 1024
+    private static let maxQuickRowCountTables = 50
+    private static let maxQuickRowCountLimit = 10_000
 
     private struct LibSQLiteSymbols: @unchecked Sendable {
         let openV2: @convention(c) (UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>?, CInt, UnsafePointer<CChar>?) -> CInt
@@ -122,6 +127,7 @@ enum SQLiteReader {
                 let columnBytes = sym("sqlite3_column_bytes", as: (@convention(c) (OpaquePointer?, CInt) -> CInt).self),
                 let errmsg = sym("sqlite3_errmsg", as: (@convention(c) (OpaquePointer?) -> UnsafePointer<CChar>?).self)
             else {
+                dlclose(handle)
                 return nil
             }
 
@@ -148,24 +154,57 @@ enum SQLiteReader {
     static func listTables(at url: URL) throws -> [SQLiteTableInfo] {
         guard let lib else { throw SQLiteReaderError.libraryUnavailable }
         return try withReadOnlyConnection(at: url, lib: lib) { db in
-            let sql = """
-            SELECT name, type, sql
-            FROM sqlite_master
-            WHERE type IN ('table', 'view')
-              AND name NOT LIKE 'sqlite_%'
-            ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name COLLATE NOCASE
-            """
-            let result = try execute(sql: sql, db: db, lib: lib, maxRows: 500)
-            return result.rows.compactMap { row in
-                guard row.count >= 3,
-                      case .text(let name) = row[0],
-                      case .text(let kind) = row[1] else { return nil }
-                let ddl: String?
-                if case .text(let s) = row[2] { ddl = s } else { ddl = nil }
-                let rowCount = quickRowCount(tableName: name, db: db, lib: lib)
-                return SQLiteTableInfo(name: name, kind: kind, sql: ddl, rowCount: rowCount)
-            }
+            try listTables(db: db, lib: lib)
         }
+    }
+
+    static func inspectDatabase(
+        at url: URL,
+        maxRows: Int = 500
+    ) throws -> (tables: [SQLiteTableInfo], initialQuery: SQLiteQueryResult?) {
+        guard let lib else { throw SQLiteReaderError.libraryUnavailable }
+        return try withReadOnlyConnection(at: url, lib: lib) { db in
+            let tables = try listTables(db: db, lib: lib)
+            let initialQuery: SQLiteQueryResult?
+            if let first = tables.first {
+                let quoted = quoteIdentifier(first.name)
+                let sql = "SELECT * FROM \(quoted) LIMIT \(max(1, maxRows) + 1)"
+                initialQuery = try? execute(sql: sql, db: db, lib: lib, maxRows: maxRows)
+            } else {
+                initialQuery = nil
+            }
+            return (tables, initialQuery)
+        }
+    }
+
+    private static func listTables(
+        db: OpaquePointer,
+        lib: LibSQLiteSymbols
+    ) throws -> [SQLiteTableInfo] {
+        let sql = """
+        SELECT name, type, sql
+        FROM sqlite_master
+        WHERE type IN ('table', 'view')
+          AND name NOT LIKE 'sqlite_%'
+        ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name COLLATE NOCASE
+        """
+        let result = try execute(sql: sql, db: db, lib: lib, maxRows: 500)
+        let shouldCountRows = result.rows.count <= maxQuickRowCountTables
+        var tables: [SQLiteTableInfo] = []
+        tables.reserveCapacity(result.rows.count)
+        for row in result.rows {
+            try Task.checkCancellation()
+            guard row.count >= 3,
+                  case .text(let name) = row[0],
+                  case .text(let kind) = row[1] else { continue }
+            let ddl: String?
+            if case .text(let s) = row[2] { ddl = s } else { ddl = nil }
+            let rowCount = (shouldCountRows && kind == "table")
+                ? quickRowCount(tableName: name, db: db, lib: lib)
+                : nil
+            tables.append(SQLiteTableInfo(name: name, kind: kind, sql: ddl, rowCount: rowCount))
+        }
+        return tables
     }
 
     static func previewTable(
@@ -204,6 +243,9 @@ enum SQLiteReader {
                 let value = try operation(conn)
                 _ = lib.closeV2(conn)
                 return value
+            } catch is CancellationError {
+                _ = lib.closeV2(conn)
+                throw CancellationError()
             } catch {
                 _ = lib.closeV2(conn)
                 // Fall back to immutable URI mode for WAL databases inside read-only sandbox directories.
@@ -229,10 +271,12 @@ enum SQLiteReader {
     }
 
     private static func quickRowCount(tableName: String, db: OpaquePointer, lib: LibSQLiteSymbols) -> Int? {
-        let sql = "SELECT COUNT(*) FROM \(quoteIdentifier(tableName))"
+        let probeLimit = maxQuickRowCountLimit + 1
+        let sql = "SELECT COUNT(*) FROM (SELECT 1 FROM \(quoteIdentifier(tableName)) LIMIT \(probeLimit))"
         guard let result = try? execute(sql: sql, db: db, lib: lib, maxRows: 1),
               let first = result.rows.first?.first,
-              case .integer(let count) = first else {
+              case .integer(let count) = first,
+              count <= Int64(maxQuickRowCountLimit) else {
             return nil
         }
         return Int(count)
@@ -266,6 +310,7 @@ enum SQLiteReader {
         var isTruncated = false
 
         while true {
+            try Task.checkCancellation()
             let stepStatus = lib.step(statement)
             if stepStatus == sqliteDone {
                 break
@@ -295,10 +340,12 @@ enum SQLiteReader {
                     row.append(.blob(Int(lib.columnBytes(statement, colIdx))))
                 case sqliteText:
                     if let ptr = lib.columnText(statement, colIdx) {
-                        let byteCount = Int(lib.columnBytes(statement, colIdx))
-                        let data = Data(bytes: ptr, count: max(0, byteCount))
-                        let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-                        row.append(.text(text))
+                        let byteCount = max(0, Int(lib.columnBytes(statement, colIdx)))
+                        let isCellTruncated = byteCount > maxTextCellBytes
+                        let clampedCount = min(byteCount, maxTextCellBytes)
+                        let data = Data(bytes: ptr, count: clampedCount)
+                        let decoded = BoundedFileReader.decodeUTF8Prefix(from: data, isTruncated: isCellTruncated)
+                        row.append(.text(isCellTruncated ? decoded + "…" : decoded))
                     } else {
                         row.append(.text(""))
                     }

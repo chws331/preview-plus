@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import PreviewCore
 
 // `nonisolated` matters: the targets default to MainActor isolation, and
 // rendering runs off the main actor.
@@ -214,7 +215,7 @@ nonisolated extension MarkdownHTML {
             let refID = footnoteReferenceID(number: reference.number, ordinal: reference.ordinal)
             let footnoteID = footnoteDefinitionID(number: reference.number)
             let accessibilityLabel = htmlEscape(String(
-                format: NSLocalizedString("Footnote %d", comment: "Footnote accessibility label"),
+                format: PreviewPreferencesStore.localizedCore("Footnote %d", comment: "Footnote accessibility label"),
                 reference.number
             ))
             let replacement = """
@@ -256,7 +257,7 @@ nonisolated extension MarkdownHTML {
             containsMermaid = containsMermaid || renderedContent.containsMermaid
             let backrefs = (referencesByNumber[definition.number] ?? []).map { reference in
                 let accessibilityLabel = htmlEscape(String(
-                    format: NSLocalizedString(
+                    format: PreviewPreferencesStore.localizedCore(
                         "Back to reference %d",
                         comment: "Footnote back-reference accessibility label"
                     ),

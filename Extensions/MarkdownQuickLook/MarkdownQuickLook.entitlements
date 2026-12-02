@@ -10,6 +10,8 @@
 	</array>
 	<key>com.apple.security.files.user-selected.read-only</key>
 	<true/>
+	<!-- Required by macOS App Sandbox for WKWebView XPC helper processes (WebContent/GPU);
+	     outbound requests from Markdown content remain blocked by the HTML Content-Security-Policy. -->
 	<key>com.apple.security.network.client</key>
 	<true/>
 	<!-- Only MarkdownQuickLook requests read-only filesystem access so relative

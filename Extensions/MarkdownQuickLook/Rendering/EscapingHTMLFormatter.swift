@@ -96,8 +96,8 @@ nonisolated enum MarkdownHighlightSource {
     ]
 
     static func preparing(_ markdown: String) -> String {
+        guard markdown.contains("==") else { return markdown }
         let characters = Array(markdown)
-        guard characters.contains("=") else { return markdown }
 
         var protected = Array(repeating: false, count: characters.count)
         var blockBoundaries = Array(repeating: false, count: characters.count)

@@ -6,6 +6,10 @@
 import AppKit
 import UniformTypeIdentifiers
 
+private struct UncheckedSendableBox<Value>: @unchecked Sendable {
+    let value: Value
+}
+
 @MainActor
 public final class FolderArchivePreviewView: NSView {
     public static let preferredSize = NSSize(width: 760, height: 520)
@@ -131,7 +135,7 @@ public final class FolderArchivePreviewView: NSView {
 
         configureHeader(
             url: url,
-            badgeText: NSLocalizedString("FOLDER", comment: "Folder badge in Quick Look header"),
+            badgeText: PreviewPreferencesStore.localizedCore("FOLDER", comment: "Folder badge in Quick Look header"),
             isEncrypted: false
         )
         syncColumnsWithSettings()
@@ -158,24 +162,30 @@ public final class FolderArchivePreviewView: NSView {
         syncSortDescriptorsWithSettings()
 
         showLoadingState(
-            message: NSLocalizedString("Reading archive…", comment: "Archive loading indicator")
+            message: PreviewPreferencesStore.localizedCore("Reading archive…", comment: "Archive loading indicator")
         )
+
+        let showsHiddenFiles = settings.showsHiddenFiles
+        let sortField = settings.sortField
+        let sortAscending = settings.sortAscending
 
         loadTask = Task { [weak self] in
             do {
-                let scanResult = try await Task.detached(priority: .userInitiated) {
-                    try ArchiveScanner.scan(url: url, format: format)
-                }.value
+                let payload = try await BackgroundWork.run(priority: .userInitiated) { () throws -> UncheckedSendableBox<(scanResult: ArchiveScanResult, roots: [PreviewNode], summary: ArchiveTreeSummary)> in
+                    let scanResult = try ArchiveScanner.scan(url: url, format: format)
+                    try Task.checkCancellation()
+                    let built = ArchiveTreeBuilder.build(
+                        from: scanResult.rawEntries,
+                        showsHiddenFiles: showsHiddenFiles,
+                        sortField: sortField,
+                        sortAscending: sortAscending,
+                        isTruncated: scanResult.isTruncated
+                    )
+                    return UncheckedSendableBox(value: (scanResult, built.roots, built.summary))
+                }
                 guard !Task.isCancelled, let self else { return }
-
-                let built = ArchiveTreeBuilder.build(
-                    from: scanResult.rawEntries,
-                    showsHiddenFiles: self.settings.showsHiddenFiles,
-                    sortField: self.settings.sortField,
-                    sortAscending: self.settings.sortAscending,
-                    isTruncated: scanResult.isTruncated
-                )
-                self.applyArchiveResult(scanResult: scanResult, roots: built.roots, summary: built.summary)
+                let (scanResult, roots, summary) = payload.value
+                self.applyArchiveResult(scanResult: scanResult, roots: roots, summary: summary)
             } catch is CancellationError {
                 return
             } catch {
@@ -222,7 +232,7 @@ public final class FolderArchivePreviewView: NSView {
         lockBadgeView.translatesAutoresizingMaskIntoConstraints = false
         lockBadgeView.image = NSImage(
             systemSymbolName: "lock.fill",
-            accessibilityDescription: NSLocalizedString("Encrypted", comment: "Encrypted archive badge")
+            accessibilityDescription: PreviewPreferencesStore.localizedCore("Encrypted", comment: "Encrypted archive badge")
         )
         lockBadgeView.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
         lockBadgeView.contentTintColor = .secondaryLabelColor
@@ -246,7 +256,7 @@ public final class FolderArchivePreviewView: NSView {
         optionsButton.isBordered = false
         optionsButton.image = NSImage(
             systemSymbolName: "ellipsis.circle",
-            accessibilityDescription: NSLocalizedString("Preview Options", comment: "Folder preview options button")
+            accessibilityDescription: PreviewPreferencesStore.localizedCore("Preview Options", comment: "Folder preview options button")
         )
         optionsButton.symbolConfiguration = .init(pointSize: 13, weight: .regular)
         optionsButton.contentTintColor = .secondaryLabelColor
@@ -382,7 +392,7 @@ public final class FolderArchivePreviewView: NSView {
 
     private func setupOutlineColumns() {
         let nameColumn = NSTableColumn(identifier: ColumnID.name)
-        nameColumn.title = NSLocalizedString("Name", comment: "Outline Name column title")
+        nameColumn.title = PreviewPreferencesStore.localizedCore("Name", comment: "Outline Name column title")
         nameColumn.minWidth = 180
         nameColumn.width = 300
         nameColumn.resizingMask = [.autoresizingMask, .userResizingMask]
@@ -414,13 +424,13 @@ public final class FolderArchivePreviewView: NSView {
     private func localizedTitle(for column: FolderPreviewColumn) -> String {
         switch column {
         case .size:
-            return NSLocalizedString("Size", comment: "Outline Size column title")
+            return PreviewPreferencesStore.localizedCore("Size", comment: "Outline Size column title")
         case .dateModified:
-            return NSLocalizedString("Date Modified", comment: "Outline Date Modified column title")
+            return PreviewPreferencesStore.localizedCore("Date Modified", comment: "Outline Date Modified column title")
         case .kind:
-            return NSLocalizedString("Kind", comment: "Outline Kind column title")
+            return PreviewPreferencesStore.localizedCore("Kind", comment: "Outline Kind column title")
         case .dimensions:
-            return NSLocalizedString("Dimensions", comment: "Outline Dimensions column title")
+            return PreviewPreferencesStore.localizedCore("Dimensions", comment: "Outline Dimensions column title")
         }
     }
 
@@ -497,38 +507,53 @@ public final class FolderArchivePreviewView: NSView {
     // MARK: Folder Loading & Background Sizing
 
     private func reloadFolderContents(at url: URL) {
+        loadTask?.cancel()
         folderSizingTask?.cancel()
         dimensionTask?.cancel()
 
-        do {
-            let includeDimensions = settings.isColumnVisible(.dimensions)
-            rootNodes = try DirectoryScanner.listChildren(
-                of: url,
-                showsHiddenFiles: settings.showsHiddenFiles,
-                sortField: settings.sortField,
-                sortAscending: settings.sortAscending,
-                includeImageDimensions: includeDimensions
-            )
+        let showsHiddenFiles = settings.showsHiddenFiles
+        let sortField = settings.sortField
+        let sortAscending = settings.sortAscending
 
-            if rootNodes.isEmpty {
-                updateFolderSummary()
-                showEmptyOrErrorState(
-                    symbolName: "folder",
-                    title: NSLocalizedString("Empty Folder", comment: "Empty folder state title")
+        loadTask = Task { [weak self] in
+            do {
+                let nodesBox = try await BackgroundWork.run(priority: .userInitiated) {
+                    let children = try DirectoryScanner.listChildren(
+                        of: url,
+                        showsHiddenFiles: showsHiddenFiles,
+                        sortField: sortField,
+                        sortAscending: sortAscending,
+                        includeImageDimensions: false
+                    )
+                    return UncheckedSendableBox(value: children)
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.rootNodes = nodesBox.value
+
+                if self.rootNodes.isEmpty {
+                    self.updateFolderSummary()
+                    self.showEmptyOrErrorState(
+                        symbolName: "folder",
+                        title: PreviewPreferencesStore.localizedCore("Empty Folder", comment: "Empty folder state title")
+                    )
+                } else {
+                    self.showOutlineContent()
+                    self.outlineView.reloadData()
+                    self.updateFolderSummary()
+                    self.scheduleFolderSizingIfNeeded()
+                    self.scheduleMissingDimensionsScanIfNeeded()
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.summaryLabel.stringValue = ""
+                self.showEmptyOrErrorState(
+                    symbolName: "exclamationmark.triangle",
+                    title: PreviewPreferencesStore.localizedCore("Unable to Read Folder", comment: "Unreadable folder error title"),
+                    detail: error.localizedDescription
                 )
-            } else {
-                showOutlineContent()
-                outlineView.reloadData()
-                updateFolderSummary()
-                scheduleFolderSizingIfNeeded()
             }
-        } catch {
-            summaryLabel.stringValue = ""
-            showEmptyOrErrorState(
-                symbolName: "exclamationmark.triangle",
-                title: NSLocalizedString("Unable to Read Folder", comment: "Unreadable folder error title"),
-                detail: error.localizedDescription
-            )
         }
     }
 
@@ -537,14 +562,11 @@ public final class FolderArchivePreviewView: NSView {
         let fileCount = rootNodes.count - folderCount
         let countText = formattedItemCounts(files: fileCount, folders: folderCount)
 
-        let allKnownSizes = rootNodes.allSatisfy { $0.byteSize != nil }
         let knownSum = rootNodes.reduce(into: Int64(0)) { acc, node in
             acc += node.byteSize ?? 0
         }
 
-        if !rootNodes.isEmpty && (allKnownSizes || (knownSum > 0 && !settings.calculatesFolderSizes)) {
-            summaryLabel.stringValue = "\(countText) · \(byteFormatter.string(fromByteCount: knownSum))"
-        } else if knownSum > 0 {
+        if knownSum > 0 {
             summaryLabel.stringValue = "\(countText) · \(byteFormatter.string(fromByteCount: knownSum))"
         } else {
             summaryLabel.stringValue = countText
@@ -577,10 +599,11 @@ public final class FolderArchivePreviewView: NSView {
         folderSizingTask = Task { [weak self] in
             for (node, directoryURL) in itemsToMeasure {
                 guard !Task.isCancelled else { return }
-                let calculated = await Task.detached(priority: .utility) {
+                let calculated = await BackgroundWork.run(priority: .utility) {
                     DirectoryScanner.calculateRecursiveByteSize(of: directoryURL)
-                }.value
-                guard !Task.isCancelled, let self, let calculated else { return }
+                }
+                guard !Task.isCancelled, let self else { return }
+                guard let calculated else { continue }
                 node.byteSize = calculated
                 self.refreshDisplayedNode(node)
                 self.updateFolderSummary()
@@ -618,10 +641,11 @@ public final class FolderArchivePreviewView: NSView {
         dimensionTask = Task { [weak self] in
             for (node, url) in candidates {
                 guard !Task.isCancelled else { return }
-                let dims = await Task.detached(priority: .utility) {
+                let dims = await BackgroundWork.run(priority: .utility) {
                     DirectoryScanner.imageDimensions(for: url)
-                }.value
-                guard !Task.isCancelled, let self, let dims else { return }
+                }
+                guard !Task.isCancelled, let self else { return }
+                guard let dims else { continue }
                 node.pixelDimensions = dims
                 self.refreshDisplayedNode(node)
             }
@@ -675,7 +699,7 @@ public final class FolderArchivePreviewView: NSView {
         if roots.isEmpty {
             showEmptyOrErrorState(
                 symbolName: "archivebox",
-                title: NSLocalizedString("Empty Archive", comment: "Empty archive state title")
+                title: PreviewPreferencesStore.localizedCore("Empty Archive", comment: "Empty archive state title")
             )
             return
         }
@@ -693,13 +717,13 @@ public final class FolderArchivePreviewView: NSView {
             lockBadgeView.isHidden = false
             showEmptyOrErrorState(
                 symbolName: "lock.doc.fill",
-                title: NSLocalizedString("Password-Protected Archive", comment: "Encrypted archive title"),
+                title: PreviewPreferencesStore.localizedCore("Password-Protected Archive", comment: "Encrypted archive title"),
                 detail: archiveError.localizedDescription
             )
         } else {
             showEmptyOrErrorState(
                 symbolName: "exclamationmark.triangle",
-                title: NSLocalizedString("Unable to Read Archive", comment: "Unreadable archive title"),
+                title: PreviewPreferencesStore.localizedCore("Unable to Read Archive", comment: "Unreadable archive title"),
                 detail: error.localizedDescription
             )
         }
@@ -718,7 +742,7 @@ public final class FolderArchivePreviewView: NSView {
         }
 
         if summary.isTruncated {
-            parts.append(NSLocalizedString("Truncated", comment: "Truncated large archive indicator"))
+            parts.append(PreviewPreferencesStore.localizedCore("Truncated", comment: "Truncated large archive indicator"))
         }
 
         summaryLabel.stringValue = parts.joined(separator: " · ")
@@ -727,22 +751,22 @@ public final class FolderArchivePreviewView: NSView {
     private func formattedItemCounts(files: Int, folders: Int) -> String {
         if folders == 0 {
             return String.localizedStringWithFormat(
-                NSLocalizedString("%d files", comment: "File count in header"),
+                PreviewPreferencesStore.localizedCore("%d files", comment: "File count in header"),
                 files
             )
         }
         if files == 0 {
             return String.localizedStringWithFormat(
-                NSLocalizedString("%d folders", comment: "Folder count in header"),
+                PreviewPreferencesStore.localizedCore("%d folders", comment: "Folder count in header"),
                 folders
             )
         }
         let foldersText = String.localizedStringWithFormat(
-            NSLocalizedString("%d folders", comment: "Folder count in header"),
+            PreviewPreferencesStore.localizedCore("%d folders", comment: "Folder count in header"),
             folders
         )
         let filesText = String.localizedStringWithFormat(
-            NSLocalizedString("%d files", comment: "File count in header"),
+            PreviewPreferencesStore.localizedCore("%d files", comment: "File count in header"),
             files
         )
         return "\(foldersText), \(filesText)"
@@ -821,7 +845,7 @@ public final class FolderArchivePreviewView: NSView {
         menu.addItem(.separator())
 
         let hiddenItem = NSMenuItem(
-            title: NSLocalizedString("Show Hidden Files", comment: "Toggle hidden files in preview"),
+            title: PreviewPreferencesStore.localizedCore("Show Hidden Files", comment: "Toggle hidden files in preview"),
             action: #selector(toggleShowsHiddenFiles(_:)),
             keyEquivalent: ""
         )
@@ -830,7 +854,7 @@ public final class FolderArchivePreviewView: NSView {
         menu.addItem(hiddenItem)
 
         let thumbItem = NSMenuItem(
-            title: NSLocalizedString("Show Icon Previews", comment: "Toggle media thumbnails in preview"),
+            title: PreviewPreferencesStore.localizedCore("Show Icon Previews", comment: "Toggle media thumbnails in preview"),
             action: #selector(toggleShowsThumbnails(_:)),
             keyEquivalent: ""
         )
@@ -839,7 +863,7 @@ public final class FolderArchivePreviewView: NSView {
         menu.addItem(thumbItem)
 
         let sizesItem = NSMenuItem(
-            title: NSLocalizedString("Calculate Folder Sizes", comment: "Toggle recursive folder sizes in preview"),
+            title: PreviewPreferencesStore.localizedCore("Calculate Folder Sizes", comment: "Toggle recursive folder sizes in preview"),
             action: #selector(toggleCalculatesFolderSizes(_:)),
             keyEquivalent: ""
         )
@@ -882,7 +906,7 @@ public final class FolderArchivePreviewView: NSView {
             if rootNodes.isEmpty {
                 showEmptyOrErrorState(
                     symbolName: "archivebox",
-                    title: NSLocalizedString("Empty Archive", comment: "Empty archive state title")
+                    title: PreviewPreferencesStore.localizedCore("Empty Archive", comment: "Empty archive state title")
                 )
             } else {
                 showOutlineContent()
@@ -1034,7 +1058,7 @@ extension FolderArchivePreviewView: NSMenuDelegate {
         let hasLocalURLs = nodes.allSatisfy { $0.fileURL != nil }
         if hasLocalURLs {
             let showItem = NSMenuItem(
-                title: NSLocalizedString("Show in Finder", comment: "Context menu Show in Finder"),
+                title: PreviewPreferencesStore.localizedCore("Show in Finder", comment: "Context menu Show in Finder"),
                 action: #selector(showItemsInFinder(_:)),
                 keyEquivalent: ""
             )
@@ -1043,7 +1067,7 @@ extension FolderArchivePreviewView: NSMenuDelegate {
             menu.addItem(.separator())
 
             let copyFileItem = NSMenuItem(
-                title: NSLocalizedString("Copy", comment: "Quick Look copy button"),
+                title: PreviewPreferencesStore.localizedCore("Copy", comment: "Quick Look copy button"),
                 action: #selector(copyItemFiles(_:)),
                 keyEquivalent: ""
             )
@@ -1052,7 +1076,7 @@ extension FolderArchivePreviewView: NSMenuDelegate {
         }
 
         let copyNameItem = NSMenuItem(
-            title: NSLocalizedString("Copy Name", comment: "Context menu Copy Name"),
+            title: PreviewPreferencesStore.localizedCore("Copy Name", comment: "Context menu Copy Name"),
             action: #selector(copyItemNames(_:)),
             keyEquivalent: ""
         )
@@ -1060,7 +1084,7 @@ extension FolderArchivePreviewView: NSMenuDelegate {
         menu.addItem(copyNameItem)
 
         let copyPathItem = NSMenuItem(
-            title: NSLocalizedString("Copy Path", comment: "Context menu Copy Path"),
+            title: PreviewPreferencesStore.localizedCore("Copy Path", comment: "Context menu Copy Path"),
             action: #selector(copyItemPaths(_:)),
             keyEquivalent: ""
         )

@@ -24,6 +24,11 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         preferredContentSize = Self.preferredSize
     }
 
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        sqliteView.cancelPendingQueries()
+    }
+
     private func showChildView(_ target: NSView) {
         guard activeView !== target else { return }
         activeView?.removeFromSuperview()
@@ -77,11 +82,13 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 
         switch format {
         case .json:
-            let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: limits.maxTextPreviewBytes)
+            let readResult = try await BackgroundWork.run(priority: .userInitiated) {
+                try BoundedFileReader.readPrefix(of: url, maxBytes: limits.maxTextPreviewBytes)
+            }
             do {
-                let root = try await Task.detached(priority: .userInitiated) {
+                let root = try await BackgroundWork.run(priority: .userInitiated) {
                     try StructuredDataNode.parseJSON(data: readResult.data)
-                }.value
+                }
                 showChildView(treeView)
                 treeView.display(
                     url: url,
@@ -91,6 +98,8 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                     palette: palette,
                     defaultExpandDepth: dataSettings.jsonDefaultExpandDepth
                 )
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 // If a multi-megabyte JSON file was truncated mid-object, show the bounded text cleanly.
                 let prefix = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
@@ -98,11 +107,12 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             }
 
         case .jsonLines:
-            let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: limits.maxTextPreviewBytes)
-            let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
-            let root = try await Task.detached(priority: .userInitiated) {
-                try StructuredDataNode.parseJSONLines(text: text, maxLines: limits.maxDataTableRows)
-            }.value
+            let (readResult, root) = try await BackgroundWork.run(priority: .userInitiated) { () throws -> (BoundedFileReadResult, StructuredDataNode) in
+                let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: limits.maxTextPreviewBytes)
+                let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
+                let root = try StructuredDataNode.parseJSONLines(text: text, maxLines: limits.maxDataTableRows)
+                return (readResult, root)
+            }
             showChildView(treeView)
             treeView.display(
                 url: url,
@@ -115,10 +125,11 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 
         case .plist:
             let plistLimit = max(limits.maxTextPreviewBytes, 4 * 1024 * 1024)
-            let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: plistLimit)
-            let root = try await Task.detached(priority: .userInitiated) {
-                try StructuredDataNode.parsePropertyList(data: readResult.data)
-            }.value
+            let (readResult, root) = try await BackgroundWork.run(priority: .userInitiated) { () throws -> (BoundedFileReadResult, StructuredDataNode) in
+                let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: plistLimit)
+                let root = try StructuredDataNode.parsePropertyList(data: readResult.data)
+                return (readResult, root)
+            }
             showChildView(treeView)
             treeView.display(
                 url: url,
@@ -129,18 +140,18 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                 defaultExpandDepth: dataSettings.jsonDefaultExpandDepth
             )
 
-        case .csv, .tsv:
-            let delimiter: Character = format == .tsv ? "\t" : ","
-            let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: limits.maxTextPreviewBytes)
-            let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
-            let table = await Task.detached(priority: .userInitiated) {
-                CSVParser.parse(
+        case .tsv:
+            let (readResult, table) = try await BackgroundWork.run(priority: .userInitiated) { () throws -> (BoundedFileReadResult, CSVTable) in
+                let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: limits.maxTextPreviewBytes)
+                let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
+                let table = CSVParser.parse(
                     text: text,
-                    delimiter: delimiter,
+                    delimiter: "\t",
                     firstRowIsHeader: dataSettings.csvFirstRowIsHeader,
                     maxRows: limits.maxDataTableRows
                 )
-            }.value
+                return (readResult, table)
+            }
             showChildView(tableView)
             tableView.display(
                 url: url,
@@ -152,16 +163,9 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 
         case .sqlite:
             let maxSQLiteRows = limits.maxSQLitePreviewRows
-            let (tables, initialQuery) = try await Task.detached(priority: .userInitiated) {
-                let tables = try SQLiteReader.listTables(at: url)
-                let initialQuery: SQLiteQueryResult?
-                if let first = tables.first {
-                    initialQuery = try? SQLiteReader.previewTable(named: first.name, at: url, maxRows: maxSQLiteRows)
-                } else {
-                    initialQuery = nil
-                }
-                return (tables, initialQuery)
-            }.value
+            let (tables, initialQuery) = try await BackgroundWork.run(priority: .userInitiated) {
+                try SQLiteReader.inspectDatabase(at: url, maxRows: maxSQLiteRows)
+            }
             showChildView(sqliteView)
             sqliteView.display(
                 url: url,

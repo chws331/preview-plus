@@ -13,10 +13,10 @@ public enum PreviewExtensionGroup: String, CaseIterable, Codable, Hashable, Send
 
     public var title: String {
         switch self {
-        case .archiveFolder: return NSLocalizedString("Folders & Archives", comment: "Extension group")
-        case .markdown: return NSLocalizedString("Markdown", comment: "Extension group")
-        case .code: return NSLocalizedString("Source Code", comment: "Extension group")
-        case .data: return NSLocalizedString("Structured Data", comment: "Extension group")
+        case .archiveFolder: return PreviewPreferencesStore.localizedCore("Folders & Archives", comment: "Extension group")
+        case .markdown: return PreviewPreferencesStore.localizedCore("Markdown", comment: "Extension group")
+        case .code: return PreviewPreferencesStore.localizedCore("Source Code", comment: "Extension group")
+        case .data: return PreviewPreferencesStore.localizedCore("Structured Data", comment: "Extension group")
         }
     }
 }

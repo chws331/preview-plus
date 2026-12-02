@@ -1,5 +1,0 @@
-Extension,Engine,Formats,Startup
-ArchiveFolderQuickLook,AppKit NSOutlineView,"Folder, ZIP, RAR, 7z, TAR",Instant
-MarkdownQuickLook,WKWebView,"MD, Markdown, MDX",Fast
-CodeQuickLook,AppKit NSTextView,"Swift, Python, TS, YAML, TOML",Instant
-DataQuickLook,AppKit Table/Outline,"JSON, Plist, CSV, TSV, SQLite",Instant

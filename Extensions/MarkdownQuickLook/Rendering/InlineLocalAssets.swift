@@ -1,8 +1,28 @@
 import Foundation
 import ImageIO
+import PreviewCore
 import UniformTypeIdentifiers
 
 enum InlineLocalAssets {
+
+    /// Reads at most `perImageByteCap` bytes from a regular local file, avoiding
+    /// unbounded memory allocations on huge files or special device/FIFO paths.
+    static func boundedFileReader(perImageByteCap: Int = 4 * 1024 * 1024) -> (URL) throws -> Data {
+        { url in
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            if let fileSize = values.fileSize, fileSize > perImageByteCap {
+                throw CocoaError(.fileReadTooLarge)
+            }
+            let result = try BoundedFileReader.readPrefix(of: url, maxBytes: perImageByteCap)
+            guard !result.isTruncated else {
+                throw CocoaError(.fileReadTooLarge)
+            }
+            return result.data
+        }
+    }
 
     struct Attachment: Equatable {
         let data: Data
@@ -89,6 +109,7 @@ enum InlineLocalAssets {
         var output = ""
         output.reserveCapacity(result.html.count)
         var cursor = 0
+        var dataURLCache: [String: String] = [:]
 
         for match in matches {
             output += nsHtml.substring(with: NSRange(
@@ -101,9 +122,16 @@ enum InlineLocalAssets {
             if let attachment = result.attachments[contentID] {
                 let prefix = nsHtml.substring(with: match.range(at: 1))
                 let suffix = nsHtml.substring(with: match.range(at: 4))
-                let mimeType = UTType(filenameExtension: attachment.pathExtension)?.preferredMIMEType
-                    ?? "application/octet-stream"
-                let dataURL = "data:\(mimeType);base64,\(attachment.data.base64EncodedString())"
+                let dataURL: String
+                if let cached = dataURLCache[contentID] {
+                    dataURL = cached
+                } else {
+                    let mimeType = UTType(filenameExtension: attachment.pathExtension)?.preferredMIMEType
+                        ?? "application/octet-stream"
+                    let computed = "data:\(mimeType);base64,\(attachment.data.base64EncodedString())"
+                    dataURLCache[contentID] = computed
+                    dataURL = computed
+                }
                 output += "\(prefix)\(dataURL)\(suffix)"
             } else {
                 output += nsHtml.substring(with: match.range)
@@ -238,8 +266,8 @@ enum InlineLocalAssets {
     }
 
     private static func isDescendantOrSame(_ candidate: URL, of baseDirectory: URL) -> Bool {
-        let candidatePath = candidate.standardizedFileURL.path
-        let basePath = baseDirectory.standardizedFileURL.path
+        let candidatePath = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+        let basePath = baseDirectory.resolvingSymlinksInPath().standardizedFileURL.path
         return candidatePath == basePath || candidatePath.hasPrefix(basePath + "/")
     }
 }

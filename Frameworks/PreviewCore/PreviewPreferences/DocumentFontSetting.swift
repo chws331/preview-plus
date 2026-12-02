@@ -70,24 +70,24 @@ public enum DocumentFontSetting: String, CaseIterable, Codable, Sendable {
 
     public var title: String {
         switch self {
-        case .system: return NSLocalizedString("Original", comment: "Document font")
-        case .athelas: return NSLocalizedString("Athelas", comment: "Document font")
-        case .avenirNext: return NSLocalizedString("Avenir Next", comment: "Document font")
-        case .charter: return NSLocalizedString("Charter", comment: "Document font")
-        case .georgia: return NSLocalizedString("Georgia", comment: "Document font")
-        case .iowan: return NSLocalizedString("Iowan", comment: "Document font")
-        case .newYork: return NSLocalizedString("New York", comment: "Document font")
-        case .palatino: return NSLocalizedString("Palatino", comment: "Document font")
-        case .rounded: return NSLocalizedString("SF Rounded", comment: "Document font")
-        case .seravek: return NSLocalizedString("Seravek", comment: "Document font")
-        case .timesNewRoman: return NSLocalizedString("Times New Roman", comment: "Document font")
-        case .monospace: return NSLocalizedString("Monospace", comment: "Document font")
+        case .system: return PreviewPreferencesStore.localizedCore("Original", comment: "Document font")
+        case .athelas: return PreviewPreferencesStore.localizedCore("Athelas", comment: "Document font")
+        case .avenirNext: return PreviewPreferencesStore.localizedCore("Avenir Next", comment: "Document font")
+        case .charter: return PreviewPreferencesStore.localizedCore("Charter", comment: "Document font")
+        case .georgia: return PreviewPreferencesStore.localizedCore("Georgia", comment: "Document font")
+        case .iowan: return PreviewPreferencesStore.localizedCore("Iowan", comment: "Document font")
+        case .newYork: return PreviewPreferencesStore.localizedCore("New York", comment: "Document font")
+        case .palatino: return PreviewPreferencesStore.localizedCore("Palatino", comment: "Document font")
+        case .rounded: return PreviewPreferencesStore.localizedCore("SF Rounded", comment: "Document font")
+        case .seravek: return PreviewPreferencesStore.localizedCore("Seravek", comment: "Document font")
+        case .timesNewRoman: return PreviewPreferencesStore.localizedCore("Times New Roman", comment: "Document font")
+        case .monospace: return PreviewPreferencesStore.localizedCore("Monospace", comment: "Document font")
         }
     }
 
     public static var current: Self {
-        get { read(from: PreviewPreferencesStore.sharedDefaults()) }
-        set { write(newValue, to: PreviewPreferencesStore.sharedDefaults()) }
+        get { read(from: PreviewPreferencesStore.storageDefaults()) }
+        set { write(newValue, to: PreviewPreferencesStore.storageDefaults()) }
     }
 
     public static func read(from defaults: UserDefaults?) -> Self {

@@ -8,6 +8,12 @@ import PreviewCore
 
 @MainActor
 final class TabularDataPreviewView: NSView {
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
     private let headerBar = PreviewHeaderBarView()
     private let truncationBanner = TruncationBannerView()
     private var bannerHeightConstraint: NSLayoutConstraint!
@@ -91,11 +97,9 @@ final class TabularDataPreviewView: NSView {
         tableView.hasUserClickedInside = false
         appearance = AppearanceMode.current.preferredNSAppearance
 
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        let sizeText = formatter.string(fromByteCount: readResult.totalFileSize)
+        let sizeText = Self.byteFormatter.string(fromByteCount: readResult.totalFileSize)
         let dimsText = String.localizedStringWithFormat(
-            NSLocalizedString("%d rows × %d cols", comment: "CSV dimensions"),
+            PreviewPreferencesStore.localizedCore("%d rows × %d cols", comment: "CSV dimensions"),
             table.rows.count,
             table.columnCount
         )
@@ -117,7 +121,7 @@ final class TabularDataPreviewView: NSView {
             } else {
                 truncationBanner.configure(
                     customMessage: String(
-                        format: NSLocalizedString("Showing the first %d rows", comment: "Row limit banner"),
+                        format: PreviewPreferencesStore.localizedCore("Showing the first %d rows", comment: "Row limit banner"),
                         table.rows.count
                     )
                 )
@@ -181,9 +185,13 @@ final class TabularDataPreviewView: NSView {
     @objc private func copyCellAction(_ _: NSMenuItem) {
         let row = tableView.clickedRow
         let col = tableView.clickedColumn
-        guard row >= 0, rows.indices.contains(row), col >= 1 else { return }
-        let dataCol = col - 1
-        guard rows[row].indices.contains(dataCol) else { return }
+        guard row >= 0, rows.indices.contains(row),
+              col >= 0, tableView.tableColumns.indices.contains(col) else { return }
+        let colID = tableView.tableColumns[col].identifier.rawValue
+        guard colID != "CSV.RowNum",
+              colID.hasPrefix("CSV.Col."),
+              let dataCol = Int(colID.dropFirst("CSV.Col.".count)),
+              rows[row].indices.contains(dataCol) else { return }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(rows[row][dataCol], forType: .string)
@@ -213,7 +221,7 @@ extension TabularDataPreviewView: NSMenuDelegate {
 
         if row >= 0 && tableView.clickedColumn >= 1 {
             let cellItem = NSMenuItem(
-                title: NSLocalizedString("Copy Cell", comment: "Copy table cell"),
+                title: PreviewPreferencesStore.localizedCore("Copy Cell", comment: "Copy table cell"),
                 action: #selector(copyCellAction(_:)),
                 keyEquivalent: ""
             )
@@ -222,7 +230,7 @@ extension TabularDataPreviewView: NSMenuDelegate {
         }
 
         let rowItem = NSMenuItem(
-            title: NSLocalizedString("Copy Row (TSV)", comment: "Copy table row"),
+            title: PreviewPreferencesStore.localizedCore("Copy Row (TSV)", comment: "Copy table row"),
             action: #selector(copyRowAction(_:)),
             keyEquivalent: ""
         )
@@ -241,16 +249,41 @@ extension TabularDataPreviewView: NSTableViewDataSource, NSTableViewDelegate {
               let key = descriptor.key,
               let colIndex = Int(key) else { return }
         let ascending = descriptor.ascending
-        rows.sort { lhs, rhs in
-            let lVal = lhs.indices.contains(colIndex) ? lhs[colIndex] : ""
-            let rVal = rhs.indices.contains(colIndex) ? rhs[colIndex] : ""
-            if let lNum = Double(lVal), let rNum = Double(rVal), lNum != rNum {
-                return ascending ? (lNum < rNum) : (lNum > rNum)
-            }
-            let cmp = lVal.localizedStandardCompare(rVal)
-            if cmp == .orderedSame { return false }
-            return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+
+        enum SortKey {
+            case finiteNumber(Double, String)
+            case text(String)
         }
+
+        func makeKey(for row: [String]) -> SortKey {
+            let value = row.indices.contains(colIndex) ? row[colIndex] : ""
+            if let num = Double(value), num.isFinite {
+                return .finiteNumber(num, value)
+            }
+            return .text(value)
+        }
+
+        func lessThan(_ lhs: SortKey, _ rhs: SortKey) -> Bool {
+            switch (lhs, rhs) {
+            case (.finiteNumber(let ln, let ls), .finiteNumber(let rn, let rs)):
+                if ln != rn { return ln < rn }
+                return ls < rs
+            case (.finiteNumber, .text):
+                return true
+            case (.text, .finiteNumber):
+                return false
+            case (.text(let ls), .text(let rs)):
+                let cmp = ls.localizedStandardCompare(rs)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return ls < rs
+            }
+        }
+
+        let decorated = rows.map { ($0, makeKey(for: $0)) }
+        let sorted = decorated.sorted { lhs, rhs in
+            ascending ? lessThan(lhs.1, rhs.1) : lessThan(rhs.1, lhs.1)
+        }
+        rows = sorted.map(\.0)
         tableView.reloadData()
     }
 

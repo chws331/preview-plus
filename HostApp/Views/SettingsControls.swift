@@ -6,18 +6,15 @@
 import PreviewCore
 import SwiftUI
 
-func L(_ key: String.LocalizationValue, default defaultValue: String? = nil) -> String {
-    if let defaultValue {
-        return NSLocalizedString(String(describing: key), value: defaultValue, comment: "")
-    }
-    return String(localized: key)
-}
-
-func columnLabel(_ key: String.LocalizationValue) -> String {
+func L(_ key: String.LocalizationValue) -> String {
     String(localized: key)
 }
 
-struct SettingsCaption: View {
+func L(_ key: String, default defaultValue: String) -> String {
+    Bundle.main.localizedString(forKey: key, value: defaultValue, table: nil)
+}
+
+struct SettingsBoxDescription: View {
     let text: String
 
     init(_ text: String) {
@@ -28,14 +25,141 @@ struct SettingsCaption: View {
         Text(text)
             .font(.subheadline)
             .foregroundStyle(.secondary)
-            .frame(maxWidth: 420, alignment: .leading)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-extension View {
-    func settingsGroupGap() -> some View {
-        padding(.bottom, 12)
+enum SettingsIconRole {
+    case system
+    case feature
+    case appearance
+
+    func baseColor(for colorScheme: ColorScheme) -> Color {
+        switch self {
+        case .system:
+            return Color(nsColor: .systemGray)
+        case .feature:
+            return Color(nsColor: .systemBlue)
+        case .appearance:
+            return colorScheme == .dark
+                ? Color(red: 0.29, green: 0.29, blue: 0.31)
+                : Color(red: 0.21, green: 0.21, blue: 0.23)
+        }
+    }
+}
+
+struct SettingsIconBadge: View {
+    enum Size {
+        case sidebar
+        case small
+        case row
+        case hero
+
+        var boxSize: CGFloat {
+            switch self {
+            case .sidebar: return 22
+            case .small: return 24
+            case .row: return 26
+            case .hero: return 38
+            }
+        }
+
+        var cornerRadius: CGFloat {
+            boxSize * 0.26
+        }
+
+        var shadowRadius: CGFloat {
+            self == .hero ? 2 : 1
+        }
+    }
+
+    private struct OpticalMetrics {
+        let extentFactor: CGFloat
+        let offsetXFactor: CGFloat
+        let offsetYFactor: CGFloat
+        let weight: Font.Weight
+
+        static let `default` = OpticalMetrics(
+            extentFactor: 0.68,
+            offsetXFactor: 0,
+            offsetYFactor: 0,
+            weight: .medium
+        )
+
+        static func forSymbol(_ name: String) -> OpticalMetrics {
+            switch name {
+            case "puzzlepiece.extension.fill":
+                return OpticalMetrics(extentFactor: 0.69, offsetXFactor: 0.045, offsetYFactor: 0, weight: .medium)
+            case "gearshape.fill":
+                return OpticalMetrics(extentFactor: 0.66, offsetXFactor: 0.015, offsetYFactor: 0, weight: .medium)
+            case "paintpalette.fill":
+                return OpticalMetrics(extentFactor: 0.68, offsetXFactor: 0.015, offsetYFactor: 0.005, weight: .medium)
+            case "folder.fill":
+                return OpticalMetrics(extentFactor: 0.68, offsetXFactor: 0.015, offsetYFactor: -0.020, weight: .medium)
+            case "doc.richtext.fill":
+                return OpticalMetrics(extentFactor: 0.67, offsetXFactor: 0, offsetYFactor: 0, weight: .medium)
+            case "chevron.left.forwardslash.chevron.right":
+                return OpticalMetrics(extentFactor: 0.74, offsetXFactor: 0.005, offsetYFactor: 0, weight: .semibold)
+            case "doc.zipper":
+                return OpticalMetrics(extentFactor: 0.67, offsetXFactor: 0, offsetYFactor: 0, weight: .medium)
+            case "curlybraces":
+                return OpticalMetrics(extentFactor: 0.66, offsetXFactor: 0.008, offsetYFactor: 0, weight: .semibold)
+            case "tablecells.fill":
+                return OpticalMetrics(extentFactor: 0.69, offsetXFactor: 0.020, offsetYFactor: 0, weight: .medium)
+            case "cylinder.split.1x2.fill":
+                return OpticalMetrics(extentFactor: 0.66, offsetXFactor: 0.020, offsetYFactor: -0.020, weight: .medium)
+            default:
+                return .default
+            }
+        }
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+    let systemName: String
+    let role: SettingsIconRole
+    var size: Size = .row
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous)
+        let color = role.baseColor(for: colorScheme)
+        let metrics = OpticalMetrics.forSymbol(systemName)
+        let glyphExtent = size.boxSize * metrics.extentFactor
+
+        ZStack {
+            shape
+                .fill(color.gradient)
+                .overlay(
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                .white.opacity(0.32),
+                                .white.opacity(0.06),
+                                .black.opacity(0.10)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.5
+                    )
+                )
+                .shadow(color: .black.opacity(0.12), radius: size.shadowRadius, x: 0, y: 0.5)
+
+            Image(systemName: systemName)
+                .resizable()
+                .scaledToFit()
+                .fontWeight(metrics.weight)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.14), radius: 0.5, x: 0, y: 0.5)
+                .frame(width: glyphExtent, height: glyphExtent)
+                .offset(
+                    x: size.boxSize * metrics.offsetXFactor,
+                    y: size.boxSize * metrics.offsetYFactor
+                )
+        }
+        .frame(width: size.boxSize, height: size.boxSize)
+        .accessibilityHidden(true)
     }
 }
 

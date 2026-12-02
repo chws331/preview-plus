@@ -350,9 +350,7 @@ nonisolated enum MarkdownHTML {
         // the template, so the later `start()` populate is a no-op. Under
         // `.lazy` every emission's body is empty and the populate hook is
         // skipped, keeping the app-path body unchanged.
-        let earlyPopulate = true
-            ? "<script>window.MdPreview && MdPreview.populateNow && MdPreview.populateNow();</script>"
-            : ""
+        let earlyPopulate = "<script>window.MdPreview && MdPreview.populateNow && MdPreview.populateNow();</script>"
         let bodyParts = [earlyPopulate, mathBlock.body, mermaidBlock.body, highlightBlock.body]
             .filter { !$0.isEmpty }
         let bodyScripts = bodyParts.isEmpty ? "" : "\n" + bodyParts.joined(separator: "\n")
@@ -406,6 +404,7 @@ nonisolated enum MarkdownHTML {
         <html\(colorSchemeAttribute)>
         <head>
         <meta charset="UTF-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:;">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         \(baseTag)
         <style>\(stylesheet)</style>

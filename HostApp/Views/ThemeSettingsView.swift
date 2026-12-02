@@ -12,19 +12,9 @@ struct ThemeSettingsView: View {
     var body: some View {
         let automatic = model.appearance == .automatic
 
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text(L("Theme"))
-                    .font(.title2.bold())
-                Spacer()
-                Button(L("Reset Theme")) {
-                    model.resetCurrentPreset()
-                }
-                .disabled(model.currentLook == model.appliedPresetDefaultLook)
-            }
-
-            Form {
-                LabeledContent(columnLabel("Appearance")) {
+        Form {
+            Section {
+                LabeledContent(L("Appearance")) {
                     HStack(spacing: 14) {
                         ForEach(AppearanceMode.allCases, id: \.self) { mode in
                             Button {
@@ -39,51 +29,48 @@ struct ThemeSettingsView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                }
-                .settingsGroupGap()
-
-                LabeledContent(columnLabel("Presets")) {
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
-                        spacing: 10
-                    ) {
-                        ForEach(ThemePreset.builtIn) { preset in
-                            ThemePresetCard(
-                                preset: preset,
-                                isSelected: model.selectedPreset == preset
-                            ) {
-                                model.applyPreset(preset)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: 360)
-                }
-                .settingsGroupGap()
-
-                LabeledContent(columnLabel("Colors")) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        colorRow(L("Background"), slot: .windowBackground, automatic: automatic)
-                        colorRow(L("Gutter / Code Block"), slot: .codeBlockBackground, automatic: automatic)
-                        colorRow(L("Text"), slot: .textColor, automatic: automatic)
-                        colorRow(L("Accent / Link"), slot: .linkColor, automatic: automatic)
-                        SettingsCaption(L("Theme colors are shared across Markdown, Source Code, and Data Quick Look extensions."))
-                    }
+                    .padding(.vertical, 2)
                 }
             }
-            .formStyle(.columns)
+
+            Section(L("Presets")) {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
+                    spacing: 10
+                ) {
+                    ForEach(ThemePreset.builtIn) { preset in
+                        ThemePresetCard(
+                            preset: preset,
+                            isSelected: model.selectedPreset == preset
+                        ) {
+                            model.applyPreset(preset)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            Section(L("Colors")) {
+                colorRow(L("Background"), slot: .windowBackground, automatic: automatic)
+                colorRow(L("Gutter / Code Block"), slot: .codeBlockBackground, automatic: automatic)
+                colorRow(L("Text"), slot: .textColor, automatic: automatic)
+                colorRow(L("Accent / Link"), slot: .linkColor, automatic: automatic)
+                SettingsBoxDescription(L("Theme colors are shared across Markdown, Source Code, and Data Quick Look extensions."))
+            }
         }
+        .formStyle(.grouped)
     }
 
     private func colorRow(_ title: String, slot: ThemeColorSlot, automatic: Bool) -> some View {
-        HStack(spacing: 14) {
-            Text(title)
-                .frame(width: 145, alignment: .leading)
-            if automatic {
-                colorWell(L("Light"), slot: slot, scheme: .light, showsLabel: true)
-                colorWell(L("Dark"), slot: slot, scheme: .dark, showsLabel: true)
-            } else {
-                let scheme: ThemeColorScheme = model.appearance == .dark ? .dark : .light
-                colorWell(scheme == .dark ? L("Dark") : L("Light"), slot: slot, scheme: scheme, showsLabel: false)
+        LabeledContent(title) {
+            HStack(spacing: 14) {
+                if automatic {
+                    colorWell(L("Light"), slot: slot, scheme: .light, showsLabel: true)
+                    colorWell(L("Dark"), slot: slot, scheme: .dark, showsLabel: true)
+                } else {
+                    let scheme: ThemeColorScheme = model.appearance == .dark ? .dark : .light
+                    colorWell(scheme == .dark ? L("Dark") : L("Light"), slot: slot, scheme: scheme, showsLabel: false)
+                }
             }
         }
     }

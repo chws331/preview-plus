@@ -86,8 +86,8 @@ public struct ReaderLayoutSetting: Equatable, Codable, Sendable {
     }
 
     public static var current: Self {
-        get { read(from: PreviewPreferencesStore.sharedDefaults()) }
-        set { write(newValue, to: PreviewPreferencesStore.sharedDefaults()) }
+        get { read(from: PreviewPreferencesStore.storageDefaults()) }
+        set { write(newValue, to: PreviewPreferencesStore.storageDefaults()) }
     }
 
     private static var numericFields: [(key: String,

@@ -445,6 +445,7 @@ def main() -> None:
             "PRODUCT_BUNDLE_IDENTIFIER": f"app.previewplus$(BUNDLE_ID_SUFFIX).{bundle_suffix}",
             "PRODUCT_NAME": "$(TARGET_NAME)",
             "SKIP_INSTALL": "YES",
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "QUICK_LOOK_EXTENSION $(inherited)",
         }
         cfg_list = add_target_configs(key, name, ext_cfg, ext_cfg)
         pkg_section = (
@@ -655,6 +656,7 @@ def main() -> None:
         "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/../Frameworks", "@loader_path/../Frameworks"],
         "PRODUCT_BUNDLE_IDENTIFIER": "app.previewplus$(BUNDLE_ID_SUFFIX).tests",
         "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "QUICK_LOOK_EXTENSION $(inherited)",
         "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/Preview Plus.app/Contents/MacOS/Preview Plus",
     }
     test_cfg_list = add_target_configs("tests", "PreviewPlusTests", test_cfg, test_cfg)

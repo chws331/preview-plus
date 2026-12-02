@@ -110,6 +110,9 @@ enum CodeSyntaxHighlighter {
             return CodeHighlightResult(attributedString: output, lineCount: lineCount)
         }
 
+        output.beginEditing()
+        defer { output.endEditing() }
+
         switch descriptor.family {
         case .plain:
             break
@@ -152,106 +155,160 @@ enum CodeSyntaxHighlighter {
         let supportsHashComment = descriptor.family == .scriptHash || descriptor.id == "hcl"
         let supportsDashDash = descriptor.family == .sql
         let supportsBacktickString = descriptor.id == "javascript" || descriptor.id == "typescript" || descriptor.id == "go" || descriptor.id == "bash"
+        let isRust = descriptor.id == "rust"
 
-        while i < count {
-            let c = utf16[i]
+        utf16.withUnsafeBufferPointer { buffer in
+            while i < count {
+                let c = buffer[i]
 
-            // Line comments
-            if (supportsSlashSlash && c == 0x2F && i + 1 < count && utf16[i + 1] == 0x2F)
-                || (supportsDashDash && c == 0x2D && i + 1 < count && utf16[i + 1] == 0x2D)
-                || (supportsHashComment && c == 0x23) {
-                let start = i
-                while i < count && utf16[i] != 0x0A { i += 1 }
-                output.addAttribute(.foregroundColor, value: colors.comment, range: NSRange(location: start, length: i - start))
-                continue
-            }
-
-            // Block comments /* ... */
-            if supportsBlockComment && c == 0x2F && i + 1 < count && utf16[i + 1] == 0x2A {
-                let start = i
-                i += 2
-                while i + 1 < count && !(utf16[i] == 0x2A && utf16[i + 1] == 0x2F) {
-                    i += 1
+                // Line comments
+                if (supportsSlashSlash && c == 0x2F && i + 1 < count && buffer[i + 1] == 0x2F)
+                    || (supportsDashDash && c == 0x2D && i + 1 < count && buffer[i + 1] == 0x2D)
+                    || (supportsHashComment && c == 0x23) {
+                    let start = i
+                    while i < count && buffer[i] != 0x0A { i += 1 }
+                    output.addAttribute(.foregroundColor, value: colors.comment, range: NSRange(location: start, length: i - start))
+                    continue
                 }
-                i = min(count, i + 2)
-                output.addAttribute(.foregroundColor, value: colors.comment, range: NSRange(location: start, length: i - start))
-                continue
-            }
 
-            // Strings ("...", '...', `...`)
-            if c == 0x22 || c == 0x27 || (supportsBacktickString && c == 0x60) {
-                let quote = c
-                let start = i
-                i += 1
-                while i < count {
-                    let cur = utf16[i]
-                    if cur == 0x5C { // backslash
-                        i += (i + 1 < count) ? 2 : 1
-                        continue
-                    }
-                    if cur == quote {
+                // Block comments /* ... */
+                if supportsBlockComment && c == 0x2F && i + 1 < count && buffer[i + 1] == 0x2A {
+                    let start = i
+                    i += 2
+                    while i + 1 < count && !(buffer[i] == 0x2A && buffer[i + 1] == 0x2F) {
                         i += 1
-                        break
                     }
-                    if cur == 0x0A && quote != 0x60 {
-                        break
-                    }
-                    i += 1
+                    i = min(count, i + 2)
+                    output.addAttribute(.foregroundColor, value: colors.comment, range: NSRange(location: start, length: i - start))
+                    continue
                 }
-                output.addAttribute(.foregroundColor, value: colors.string, range: NSRange(location: start, length: i - start))
-                continue
-            }
 
-            // Preprocessor / @attributes
-            if c == 0x23 || c == 0x40 {
-                let start = i
-                i += 1
-                while i < count && isIdentifierPart(utf16[i]) { i += 1 }
-                if i > start + 1 {
-                    let token = String(utf16CodeUnits: Array(utf16[start..<i]), count: i - start)
-                    let range = NSRange(location: start, length: i - start)
-                    if descriptor.keywords.contains(token) {
-                        output.addAttributes([.foregroundColor: colors.keyword, .font: boldFont], range: range)
+                // Rust lifetimes ('a, 'static, '_) vs char literals ('x', '\n', '\u{...}')
+                if isRust && c == 0x27 {
+                    if let charEnd = rustCharLiteralEnd(in: buffer, from: i, count: count) {
+                        output.addAttribute(.foregroundColor, value: colors.string, range: NSRange(location: i, length: charEnd - i))
+                        i = charEnd
                     } else {
-                        output.addAttribute(.foregroundColor, value: colors.directive, range: range)
+                        i += 1
+                        while i < count && isIdentifierPart(buffer[i]) { i += 1 }
                     }
                     continue
                 }
-            }
 
-            // Numbers
-            if isDigit(c) && (i == 0 || !isIdentifierPart(utf16[i - 1])) {
-                let start = i
-                i += 1
-                while i < count && (isIdentifierPart(utf16[i]) || utf16[i] == 0x2E) {
+                // Strings ("...", '...', `...`)
+                if c == 0x22 || c == 0x27 || (supportsBacktickString && c == 0x60) {
+                    let quote = c
+                    let start = i
                     i += 1
+                    while i < count {
+                        let cur = buffer[i]
+                        if cur == 0x5C { // backslash
+                            i += (i + 1 < count) ? 2 : 1
+                            continue
+                        }
+                        if cur == quote {
+                            i += 1
+                            break
+                        }
+                        if cur == 0x0A && quote != 0x60 {
+                            break
+                        }
+                        i += 1
+                    }
+                    output.addAttribute(.foregroundColor, value: colors.string, range: NSRange(location: start, length: i - start))
+                    continue
                 }
-                output.addAttribute(.foregroundColor, value: colors.number, range: NSRange(location: start, length: i - start))
-                continue
-            }
 
-            // Identifiers & keywords
-            if isIdentifierStart(c) {
-                let start = i
-                i += 1
-                while i < count && isIdentifierPart(utf16[i]) {
+                // Preprocessor / @attributes
+                if c == 0x23 || c == 0x40 {
+                    let start = i
                     i += 1
+                    while i < count && isIdentifierPart(buffer[i]) { i += 1 }
+                    if i > start + 1, let base = buffer.baseAddress {
+                        let token = String(utf16CodeUnits: base + start, count: i - start)
+                        let range = NSRange(location: start, length: i - start)
+                        if descriptor.keywords.contains(token) {
+                            output.addAttributes([.foregroundColor: colors.keyword, .font: boldFont], range: range)
+                        } else {
+                            output.addAttribute(.foregroundColor, value: colors.directive, range: range)
+                        }
+                        continue
+                    }
                 }
-                let token = String(utf16CodeUnits: Array(utf16[start..<i]), count: i - start)
-                let range = NSRange(location: start, length: i - start)
-                if descriptor.keywords.contains(token) {
-                    output.addAttributes([.foregroundColor: colors.keyword, .font: boldFont], range: range)
-                } else if descriptor.typeKeywords.contains(token) {
-                    output.addAttribute(.foregroundColor, value: colors.type, range: range)
-                }
-                continue
-            }
 
-            i += 1
+                // Numbers
+                if isDigit(c) && (i == 0 || !isIdentifierPart(buffer[i - 1])) {
+                    let start = i
+                    i += 1
+                    while i < count && (isIdentifierPart(buffer[i]) || buffer[i] == 0x2E) {
+                        i += 1
+                    }
+                    output.addAttribute(.foregroundColor, value: colors.number, range: NSRange(location: start, length: i - start))
+                    continue
+                }
+
+                // Identifiers & keywords
+                if isIdentifierStart(c) {
+                    let start = i
+                    i += 1
+                    while i < count && isIdentifierPart(buffer[i]) {
+                        i += 1
+                    }
+                    if let base = buffer.baseAddress {
+                        let token = String(utf16CodeUnits: base + start, count: i - start)
+                        let range = NSRange(location: start, length: i - start)
+                        if descriptor.keywords.contains(token) {
+                            output.addAttributes([.foregroundColor: colors.keyword, .font: boldFont], range: range)
+                        } else if descriptor.typeKeywords.contains(token) {
+                            output.addAttribute(.foregroundColor, value: colors.type, range: range)
+                        }
+                    }
+                    continue
+                }
+
+                i += 1
+            }
         }
     }
 
+    private static func rustCharLiteralEnd(
+        in buffer: UnsafeBufferPointer<UInt16>,
+        from start: Int,
+        count: Int
+    ) -> Int? {
+        let next = start + 1
+        guard next < count else { return nil }
+        let first = buffer[next]
+        if first == 0x0A || first == 0x27 { return nil }
+        if first == 0x5C { // backslash escape
+            var j = next + 1
+            if j < count { j += 1 }
+            let limit = min(count, start + 14)
+            while j < limit {
+                let u = buffer[j]
+                if u == 0x27 { return j + 1 }
+                if u == 0x0A { return nil }
+                j += 1
+            }
+            return nil
+        }
+        // Single BMP char or surrogate pair followed immediately by '
+        if next + 1 < count, buffer[next + 1] == 0x27 {
+            return next + 2
+        }
+        if (0xD800...0xDBFF).contains(first), next + 2 < count, buffer[next + 2] == 0x27 {
+            return next + 3
+        }
+        return nil
+    }
+
     // MARK: - Markup (HTML / XML)
+
+    private static let markupTagRegex = try! NSRegularExpression(pattern: #"</?[A-Za-z_][A-Za-z0-9_:-]*"#)
+    private static let markupCloseRegex = try! NSRegularExpression(pattern: #"/?>"#)
+    private static let markupAttrRegex = try! NSRegularExpression(pattern: #"\s([A-Za-z_:][A-Za-z0-9_.:-]*)(?=\s*=)"#)
+    private static let markupStringRegex = try! NSRegularExpression(pattern: #""[^"\n]*"|'[^'\n]*'"#)
+    private static let markupCommentRegex = try! NSRegularExpression(pattern: #"<!--[\s\S]*?-->"#)
 
     private static func highlightMarkup(
         source: String,
@@ -261,15 +318,14 @@ enum CodeSyntaxHighlighter {
         let ns = source as NSString
         let fullRange = NSRange(location: 0, length: ns.length)
 
-        let patterns: [(String, NSColor)] = [
-            (#"</?[A-Za-z_][A-Za-z0-9_:-]*"#, colors.keyword),
-            (#"/?>"#, colors.keyword),
-            (#"\s([A-Za-z_:][A-Za-z0-9_.:-]*)(?=\s*=)"#, colors.property),
-            (#""[^"\n]*"|'[^'\n]*'"#, colors.string),
-            (#"<!--[\s\S]*?-->"#, colors.comment),
+        let rules: [(NSRegularExpression, NSColor)] = [
+            (markupTagRegex, colors.keyword),
+            (markupCloseRegex, colors.keyword),
+            (markupAttrRegex, colors.property),
+            (markupStringRegex, colors.string),
+            (markupCommentRegex, colors.comment),
         ]
-        for (pattern, color) in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+        for (regex, color) in rules {
             for match in regex.matches(in: source, range: fullRange) {
                 let targetRange = match.numberOfRanges > 1 ? match.range(at: 1) : match.range
                 output.addAttribute(.foregroundColor, value: color, range: targetRange)
@@ -278,6 +334,13 @@ enum CodeSyntaxHighlighter {
     }
 
     // MARK: - Key-Value (YAML / TOML / INI / .env)
+
+    private static let kvSectionRegex = try! NSRegularExpression(pattern: #"(?m)^\s*\[[^\]]+\]"#)
+    private static let kvKeyRegex = try! NSRegularExpression(pattern: #"(?m)^[ \t-]*([A-Za-z0-9_.-]+)[ \t]*[:=]"#)
+    private static let kvStringRegex = try! NSRegularExpression(pattern: #""(?:[^"\\\n]|\\.)*"|'[^'\n]*'"#)
+    private static let kvNumberRegex = try! NSRegularExpression(pattern: #"(?<=[:=\s])-?\b\d+(?:\.\d+)?\b"#)
+    private static let kvIniCommentRegex = try! NSRegularExpression(pattern: #"(?m)[;#].*$"#)
+    private static let kvHashCommentRegex = try! NSRegularExpression(pattern: #"(?m)#.*$"#)
 
     private static func highlightKeyValue(
         source: String,
@@ -289,31 +352,22 @@ enum CodeSyntaxHighlighter {
         let ns = source as NSString
         let fullRange = NSRange(location: 0, length: ns.length)
 
-        if let sectionRegex = try? NSRegularExpression(pattern: #"(?m)^\s*\[[^\]]+\]"#) {
-            for match in sectionRegex.matches(in: source, range: fullRange) {
-                output.addAttributes([.foregroundColor: colors.keyword, .font: boldFont], range: match.range)
-            }
+        for match in kvSectionRegex.matches(in: source, range: fullRange) {
+            output.addAttributes([.foregroundColor: colors.keyword, .font: boldFont], range: match.range)
         }
-        if let keyRegex = try? NSRegularExpression(pattern: #"(?m)^[ \t-]*([A-Za-z0-9_.-]+)[ \t]*[:=]"#) {
-            for match in keyRegex.matches(in: source, range: fullRange) {
-                output.addAttribute(.foregroundColor, value: colors.property, range: match.range(at: 1))
-            }
+        for match in kvKeyRegex.matches(in: source, range: fullRange) {
+            output.addAttribute(.foregroundColor, value: colors.property, range: match.range(at: 1))
         }
-        if let stringRegex = try? NSRegularExpression(pattern: #""([^"\\\n]|\\.)*"|'[^'\n]*'"#) {
-            for match in stringRegex.matches(in: source, range: fullRange) {
-                output.addAttribute(.foregroundColor, value: colors.string, range: match.range)
-            }
+        for match in kvNumberRegex.matches(in: source, range: fullRange) {
+            output.addAttribute(.foregroundColor, value: colors.number, range: match.range)
         }
-        if let numRegex = try? NSRegularExpression(pattern: #"(?<=[:=\s])-?\b\d+(?:\.\d+)?\b"#) {
-            for match in numRegex.matches(in: source, range: fullRange) {
-                output.addAttribute(.foregroundColor, value: colors.number, range: match.range)
-            }
+        let commentRegex = descriptor.id == "ini" ? kvIniCommentRegex : kvHashCommentRegex
+        for match in commentRegex.matches(in: source, range: fullRange) {
+            output.addAttribute(.foregroundColor, value: colors.comment, range: match.range)
         }
-        let commentPattern = descriptor.id == "ini" ? #"(?m)[;#].*$"# : #"(?m)#.*$"#
-        if let commentRegex = try? NSRegularExpression(pattern: commentPattern) {
-            for match in commentRegex.matches(in: source, range: fullRange) {
-                output.addAttribute(.foregroundColor, value: colors.comment, range: match.range)
-            }
+        // Highlight strings after comments so `#` inside quoted values (e.g. "#ff0000") keeps string color.
+        for match in kvStringRegex.matches(in: source, range: fullRange) {
+            output.addAttribute(.foregroundColor, value: colors.string, range: match.range)
         }
     }
 
@@ -340,6 +394,11 @@ enum CodeSyntaxHighlighter {
         }
     }
 
+    private static let logTimestampRegex = try! NSRegularExpression(pattern: #"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"#)
+    private static let logErrorRegex = try! NSRegularExpression(pattern: #"\b(?:ERROR|FATAL|CRITICAL|PANIC|FAIL|FAILED)\b"#)
+    private static let logWarnRegex = try! NSRegularExpression(pattern: #"\b(?:WARN|WARNING)\b"#)
+    private static let logInfoRegex = try! NSRegularExpression(pattern: #"\b(?:INFO|DEBUG|TRACE|NOTICE)\b"#)
+
     private static func highlightLog(
         source: String,
         output: NSMutableAttributedString,
@@ -349,14 +408,13 @@ enum CodeSyntaxHighlighter {
         let ns = source as NSString
         let fullRange = NSRange(location: 0, length: ns.length)
 
-        let rules: [(String, [NSAttributedString.Key: Any])] = [
-            (#"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"#, [.foregroundColor: colors.comment]),
-            (#"\b(?:ERROR|FATAL|CRITICAL|PANIC|FAIL|FAILED)\b"#, [.foregroundColor: colors.logError, .font: boldFont]),
-            (#"\b(?:WARN|WARNING)\b"#, [.foregroundColor: colors.logWarning, .font: boldFont]),
-            (#"\b(?:INFO|DEBUG|TRACE|NOTICE)\b"#, [.foregroundColor: colors.logInfo, .font: boldFont]),
+        let rules: [(NSRegularExpression, [NSAttributedString.Key: Any])] = [
+            (logTimestampRegex, [.foregroundColor: colors.comment]),
+            (logErrorRegex, [.foregroundColor: colors.logError, .font: boldFont]),
+            (logWarnRegex, [.foregroundColor: colors.logWarning, .font: boldFont]),
+            (logInfoRegex, [.foregroundColor: colors.logInfo, .font: boldFont]),
         ]
-        for (pattern, attrs) in rules {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+        for (regex, attrs) in rules {
             for match in regex.matches(in: source, range: fullRange) {
                 output.addAttributes(attrs, range: match.range)
             }

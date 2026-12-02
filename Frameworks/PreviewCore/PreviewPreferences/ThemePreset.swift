@@ -117,6 +117,13 @@ public struct ThemePreset: Identifiable, Equatable, Sendable {
                          appearance: requiredAppearance ?? .automatic)
     }
 
+    public static func clearAllSavedLooks(in defaults: UserDefaults = Self.defaults) {
+        defaults.removeObject(forKey: appliedPresetKey)
+        for preset in builtIn {
+            defaults.removeObject(forKey: preset.savedLookKey)
+        }
+    }
+
     public static var defaultPreset: ThemePreset { builtIn[0] }
 
     public static let builtIn: [ThemePreset] = [

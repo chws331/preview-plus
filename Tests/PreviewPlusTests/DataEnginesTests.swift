@@ -7,7 +7,7 @@ import Darwin
 import Foundation
 import Testing
 
-@Suite("Structured Data, CSV, and SQLite Engines")
+@Suite("Structured Data, TSV, and SQLite Engines")
 struct DataEnginesTests {
     @Test("Parses JSON, JSONC, JSONL, and Plist lazily")
     func structuredTreeParsing() throws {
@@ -24,12 +24,19 @@ struct DataEnginesTests {
 
         let jsoncData = Data("""
         {
+          "url": "https://example.com",
           // trailing comment
-          "enabled": true,
+          "enabled": true, // comment after comma
         }
         """.utf8)
         let jsoncRoot = try StructuredDataNode.parseJSON(data: jsoncData)
-        #expect(jsoncRoot.children.first?.key == "enabled")
+        #expect(jsoncRoot.children.first { $0.key == "enabled" }?.displayValue == "true")
+        #expect(jsoncRoot.children.first { $0.key == "url" }?.rawCopyString == "https://example.com")
+
+        let bomJSON = Data([0xEF, 0xBB, 0xBF]) + Data(#"{"bom": 1}"#.utf8)
+        let bomRoot = try StructuredDataNode.parseJSON(data: bomJSON)
+        #expect(bomRoot.children.first?.key == "bom")
+        #expect(bomRoot.rawCopyString.contains("\"bom\""))
 
         let jsonlRoot = try StructuredDataNode.parseJSONLines(text: "{\"a\":1}\n{\"a\":2}\n")
         #expect(jsonlRoot.kind == .array)
@@ -42,25 +49,29 @@ struct DataEnginesTests {
         #expect(plistRoot.childCount == 2)
     }
 
-    @Test("Parses RFC 4180 CSV with quotes and TSV with row truncation")
-    func csvAndTSVParsing() {
-        let csv = #"""
-        Name,Role,Note
-        "Alice, B.","Admin","Says ""Hi"""
-        Bob,User,Line1
-        """#
-        let table = CSVParser.parse(text: csv, delimiter: ",", firstRowIsHeader: true, maxRows: 100)
+    @Test("Parses TSV with quoted fields, row truncation, and column caps")
+    func tsvParsing() {
+        let quotedTSV = "Name\tRole\tNote\n\"Alice\tB.\"\t\"Admin\"\t\"Says \"\"Hi\"\"\"\nBob\tUser\tLine1\n"
+        let table = CSVParser.parse(text: quotedTSV, delimiter: "\t", firstRowIsHeader: true, maxRows: 100)
         #expect(table.headers == ["Name", "Role", "Note"])
         #expect(table.rows.count == 2)
-        #expect(table.rows[0] == ["Alice, B.", "Admin", "Says \"Hi\""])
+        #expect(table.rows[0] == ["Alice\tB.", "Admin", "Says \"Hi\""])
 
         let tsv = "a\tb\n1\t2\n3\t4\n5\t6\n"
         let limited = CSVParser.parse(text: tsv, delimiter: "\t", firstRowIsHeader: true, maxRows: 2)
         #expect(limited.isTruncated)
         #expect(limited.rows.count == 2)
+
+        let exact = CSVParser.parse(text: "a\tb\n1\t2\n3\t4\n", delimiter: "\t", firstRowIsHeader: true, maxRows: 2)
+        #expect(!exact.isTruncated)
+        #expect(exact.rows.count == 2)
+
+        let wide = CSVParser.parse(text: "c1\tc2\tc3\tc4\n1\t2\t3\t4\n", delimiter: "\t", firstRowIsHeader: true, maxRows: 10, maxColumns: 2)
+        #expect(wide.columnCount == 2)
+        #expect(wide.isTruncated)
     }
 
-    @Test("SQLiteReader opens database read-only and reads tables and cell types")
+    @Test("SQLiteReader opens database read-only, bounds large text, and reads cell types")
     func sqliteReadOnlyInspector() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("PreviewPlusSQLiteTest-\(UUID().uuidString)")
@@ -70,25 +81,34 @@ struct DataEnginesTests {
         let dbURL = tempDir.appendingPathComponent("sample.sqlite")
         try createSampleSQLiteDatabase(at: dbURL)
 
-        let tables = try SQLiteReader.listTables(at: dbURL)
+        let (tables, initialQuery) = try SQLiteReader.inspectDatabase(at: dbURL, maxRows: 1)
         #expect(tables.count == 1)
         #expect(tables[0].name == "items")
         #expect(tables[0].rowCount == 2)
+        #expect(initialQuery?.rows.count == 1)
 
-        let query = try SQLiteReader.previewTable(named: "items", at: dbURL, maxRows: 1)
+        let query = try SQLiteReader.previewTable(named: "items", at: dbURL, maxRows: 2)
         #expect(query.columns == ["id", "label", "score", "payload", "extra"])
-        #expect(query.rows.count == 1)
-        #expect(query.isTruncated)
+        #expect(query.rows.count == 2)
+        #expect(!query.isTruncated)
         #expect(query.rows[0][0] == .integer(1))
         #expect(query.rows[0][1] == .text("alpha"))
+        #expect(query.rows[0][2] == .real(3.5))
         #expect(query.rows[0][3] == .blob(4))
         #expect(query.rows[0][4] == .null)
+        if case .text(let bigText) = query.rows[1][4] {
+            #expect(bigText.hasSuffix("…"))
+            #expect(bigText.utf8.count <= 32 * 1024 + 4)
+        } else {
+            Issue.record("Expected truncated text cell")
+        }
     }
 
     private func createSampleSQLiteDatabase(at url: URL) throws {
         let handle = dlopen("/usr/lib/libsqlite3.dylib", RTLD_LAZY | RTLD_LOCAL)
         #expect(handle != nil)
         guard let handle else { return }
+        defer { dlclose(handle) }
 
         typealias OpenFn = @convention(c) (UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>?) -> CInt
         typealias ExecFn = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> CInt
@@ -104,10 +124,11 @@ struct DataEnginesTests {
         guard let db else { return }
         defer { _ = closeFn(db) }
 
+        let hugeText = String(repeating: "x", count: 40_000)
         let sql = """
         CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT, score REAL, payload BLOB, extra TEXT);
         INSERT INTO items VALUES (1, 'alpha', 3.5, X'CAFEBABE', NULL);
-        INSERT INTO items VALUES (2, 'beta', 7.25, NULL, 'ok');
+        INSERT INTO items VALUES (2, 'beta', 7.25, NULL, '\(hugeText)');
         """
         let execRC = sql.withCString { execFn(db, $0, nil, nil, nil) }
         #expect(execRC == 0)

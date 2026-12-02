@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import PreviewCore
 
 // `nonisolated` matters: the targets default to MainActor isolation, and
 // rendering runs off the main actor.
@@ -16,7 +17,7 @@ nonisolated extension MarkdownHTML {
         document.querySelectorAll('.math').forEach((node) => {
             node.classList.add('math-error');
             node.textContent = \(javaScriptStringLiteral(
-                NSLocalizedString(
+                PreviewPreferencesStore.localizedCore(
                     "KaTeX renderer is unavailable.\n\n",
                     comment: "Math rendering error"
                 )
@@ -69,9 +70,15 @@ nonisolated extension MarkdownHTML {
         guard let js = bundledVendorResource(name, ext: "js", subdir: subdir) else {
             return ""
         }
-        let safeJS = js.replacingOccurrences(of: "</script", with: "<\\/script")
+        let safeJS = js.replacingOccurrences(of: "</script", with: "<\\/script", options: [.caseInsensitive])
         return "<script>\(safeJS)</script>"
     }
+
+    private static let cachedKatexCSS: String = {
+        bundledVendorResource("katex.min", ext: "css", subdir: "Vendor/KaTeX") ?? ""
+    }()
+    private static let cachedKatexScriptTag: String = bundledVendorScriptTag("katex.min", subdir: "Vendor/KaTeX")
+    private static let cachedCopyTexScriptTag: String = bundledVendorScriptTag("copy-tex.min", subdir: "Vendor/KaTeX")
 
     /// Inline DOMPurify so the bootstrap can call `DOMPurify.sanitize` before
     /// the first article ever reaches `innerHTML`. Emitted ahead of the host
@@ -84,10 +91,9 @@ nonisolated extension MarkdownHTML {
     static let dompurifyBlock = bundledVendorScriptTag("purify.min", subdir: "Vendor/DOMPurify")
 
     static func katexHead(mode: VendorLoading) -> VendorEmission {
-        guard bundledVendorURL("katex.min", ext: "js", subdir: "Vendor/KaTeX") != nil else {
+        guard !cachedKatexScriptTag.isEmpty else {
             return VendorEmission(head: katexFallbackScript)
         }
-        let css = bundledVendorResource("katex.min", ext: "css", subdir: "Vendor/KaTeX") ?? ""
 
         let initScript = """
         <script>
@@ -107,16 +113,12 @@ nonisolated extension MarkdownHTML {
 
         switch mode {
         case .inline:
-            let js = bundledVendorResource("katex.min", ext: "js", subdir: "Vendor/KaTeX") ?? ""
-            let copyTex = bundledVendorResource("copy-tex.min", ext: "js", subdir: "Vendor/KaTeX") ?? ""
-            let safeJS = js.replacingOccurrences(of: "</script", with: "<\\/script")
-            let safeCopyTex = copyTex.replacingOccurrences(of: "</script", with: "<\\/script")
             return VendorEmission(
-                head: "<style>\(css)</style>",
+                head: "<style>\(cachedKatexCSS)</style>",
                 body: """
-                <script>\(safeJS)</script>
+                \(cachedKatexScriptTag)
                 \(initScript)
-                \(safeCopyTex.isEmpty ? "" : "<script>\(safeCopyTex)</script>")
+                \(cachedCopyTexScriptTag)
                 """
             )
         }

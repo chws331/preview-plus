@@ -53,11 +53,11 @@ public enum BoundedFileReader {
             }
         }
         if data.starts(with: [0xFE, 0xFF]),
-           let str = String(data: trimmedEvenLength(data, isTruncated: isTruncated), encoding: .utf16BigEndian) {
+           let str = String(data: trimmedUTF16(data, bigEndian: true, isTruncated: isTruncated), encoding: .utf16BigEndian) {
             return str
         }
         if data.starts(with: [0xFF, 0xFE]),
-           let str = String(data: trimmedEvenLength(data, isTruncated: isTruncated), encoding: .utf16LittleEndian) {
+           let str = String(data: trimmedUTF16(data, bigEndian: false, isTruncated: isTruncated), encoding: .utf16LittleEndian) {
             return str
         }
 
@@ -114,8 +114,18 @@ public enum BoundedFileReader {
         return data
     }
 
-    private static func trimmedEvenLength(_ data: Data, isTruncated: Bool) -> Data {
-        guard isTruncated, data.count % 2 != 0 else { return data }
-        return Data(data.dropLast())
+    private static func trimmedUTF16(_ data: Data, bigEndian: Bool, isTruncated: Bool) -> Data {
+        guard isTruncated else { return data }
+        var trimmed = data.count % 2 != 0 ? Data(data.dropLast()) : data
+        if trimmed.count >= 4 {
+            let lastTwoStart = trimmed.index(trimmed.endIndex, offsetBy: -2)
+            let b0 = trimmed[lastTwoStart]
+            let b1 = trimmed[trimmed.index(after: lastTwoStart)]
+            let codeUnit = bigEndian ? (UInt16(b0) << 8 | UInt16(b1)) : (UInt16(b1) << 8 | UInt16(b0))
+            if (0xD800...0xDBFF).contains(codeUnit) {
+                trimmed = Data(trimmed.dropLast(2))
+            }
+        }
+        return trimmed
     }
 }

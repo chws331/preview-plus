@@ -15,3 +15,92 @@
 "theme_Graphite" = "Graphite";
 "theme_Dusk" = "Dusk";
 "theme_Midnight" = "Midnight";
+
+"Automatic" = "Automatic";
+"Light" = "Light";
+"Dark" = "Dark";
+"Left" = "Left";
+"Center" = "Center";
+"Right" = "Right";
+"Justified" = "Justified";
+"Original" = "Original";
+"Monospace" = "Monospace";
+
+"Quick Look Extensions" = "Quick Look Extensions";
+"Preview Plus works inside Finder when you press Space. Enable or disable individual format extensions in macOS System Settings, and fine-tune styles or ignored extensions in the sidebar." = "Preview Plus works inside Finder when you press Space. Enable or disable individual format extensions in macOS System Settings, and fine-tune styles or ignored extensions in the sidebar.";
+"Open Login Items & Extensions…" = "Open Login Items & Extensions…";
+"System Settings → Login Items & Extensions → Quick Look" = "System Settings → Login Items & Extensions → Quick Look";
+"Source Code" = "Source Code";
+"Structured Data" = "Structured Data";
+"Spacebar Sample Tester" = "Spacebar Sample Tester";
+"Select a bundled sample and press Space (or click Preview) to test Quick Look immediately." = "Select a bundled sample and press Space (or click Preview) to test Quick Look immediately.";
+"Preview (Space)" = "Preview (Space)";
+"Preview" = "Preview";
+"Reveal in Finder" = "Reveal in Finder";
+"Folder tree & sizes" = "Folder tree & sizes";
+"ZIP archive preview" = "ZIP archive preview";
+"Markdown, math & diagrams" = "Markdown, math & diagrams";
+"Syntax-highlighted source code" = "Syntax-highlighted source code";
+"JSON outline tree" = "JSON outline tree";
+"TSV table preview" = "TSV table preview";
+"SQLite database inspector" = "SQLite database inspector";
+
+"Columns" = "Columns";
+"Size" = "Size";
+"Date Modified" = "Date Modified";
+"Kind" = "Kind";
+"Dimensions" = "Dimensions";
+"Name is always shown. You can also right-click the column header inside Quick Look." = "Name is always shown. You can also right-click the column header inside Quick Look.";
+"Options" = "Options";
+"Show Hidden Files" = "Show Hidden Files";
+"Show Icon Previews" = "Show Icon Previews";
+"Calculate Folder Sizes" = "Calculate Folder Sizes";
+"Applies to folders and archives (ZIP, RAR, 7z, TAR, GZ, BZ2, XZ) in Finder Quick Look." = "Applies to folders and archives (ZIP, RAR, 7z, TAR, GZ, BZ2, XZ) in Finder Quick Look.";
+"Ignored Extensions" = "Ignored Extensions";
+
+"Reading Font" = "Reading Font";
+"Text Alignment" = "Text Alignment";
+"Paragraphs" = "Paragraphs";
+"Strict Line Breaks" = "Strict Line Breaks";
+"Bold Body Text" = "Bold Body Text";
+"Strict Line Breaks merges single source newlines into continuous prose paragraphs per CommonMark." = "Strict Line Breaks merges single source newlines into continuous prose paragraphs per CommonMark.";
+"Spacing & Margins" = "Spacing & Margins";
+"Customize Layout" = "Customize Layout";
+"Line Spacing" = "Line Spacing";
+"Character Spacing" = "Character Spacing";
+"Word Spacing" = "Word Spacing";
+"Margins" = "Margins";
+
+"Show Line Numbers" = "Show Line Numbers";
+"Wrap Long Lines" = "Wrap Long Lines";
+"Font Size" = "Font Size";
+"Tab Width" = "Tab Width";
+"Ignored Code Extensions" = "Ignored Code Extensions";
+"Treat First TSV Row as Header" = "Treat First TSV Row as Header";
+"Default JSON / Plist Expand Depth: %d" = "Default JSON / Plist Expand Depth: %d";
+"Ignored Data Extensions" = "Ignored Data Extensions";
+
+"Reset Theme" = "Reset Theme";
+"Appearance" = "Appearance";
+"Presets" = "Presets";
+"Colors" = "Colors";
+"Background" = "Background";
+"Gutter / Code Block" = "Gutter / Code Block";
+"Text" = "Text";
+"Accent / Link" = "Accent / Link";
+"Theme colors are shared across Markdown, Source Code, and Data Quick Look extensions." = "Theme colors are shared across Markdown, Source Code, and Data Quick Look extensions.";
+
+"Max File Preview Size" = "Max File Preview Size";
+"Files larger than this cap preview only the beginning to stay within Quick Look memory limits." = "Files larger than this cap preview only the beginning to stay within Quick Look memory limits.";
+"Row Limits" = "Row Limits";
+"TSV / JSONL Max Rows: %d" = "TSV / JSONL Max Rows: %d";
+"SQLite Max Rows per Table: %d" = "SQLite Max Rows per Table: %d";
+"Reset" = "Reset";
+"Reset All Preferences" = "Reset All Preferences";
+"Reset All Preferences?" = "Reset All Preferences?";
+"Cancel" = "Cancel";
+"This restores all Quick Look settings, theme customizations, and approved link schemes to their defaults." = "This restores all Quick Look settings, theme customizations, and approved link schemes to their defaults.";
+"Closing this window terminates Preview Plus completely so zero background memory is used." = "Closing this window terminates Preview Plus completely so zero background memory is used.";
+
+"Add" = "Add";
+"Ignored extensions return control to macOS's built-in default preview (not third-party Quick Look apps). To hand an entire category to another app, turn off its extension in System Settings." = "Ignored extensions return control to macOS's built-in default preview (not third-party Quick Look apps). To hand an entire category to another app, turn off its extension in System Settings.";

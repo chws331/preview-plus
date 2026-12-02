@@ -16,7 +16,6 @@
 				<string>com.apple.property-list</string>
 				<string>com.apple.xml-property-list</string>
 				<string>com.apple.binary-property-list</string>
-				<string>public.comma-separated-values-text</string>
 				<string>public.tab-separated-values-text</string>
 				<string>app.previewplus.sqlite</string>
 			</array>

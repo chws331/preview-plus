@@ -7,7 +7,7 @@ Fast, isolated `WKWebView` Quick Look preview with **GFM**, math, and diagrams.
 | ArchiveFolder | AppKit + `libarchive` | Folders & Archives |
 | Markdown | `WKWebView` | GFM + KaTeX + Diagrams |
 | Code | AppKit `NSTextView` | Source & Config |
-| Data | AppKit + `libsqlite3` | JSON, Plist, CSV, SQLite |
+| Data | AppKit + `libsqlite3` | JSON, Plist, TSV, SQLite |
 
 $$
 E = mc^2 \quad\text{and}\quad \sum_{i=1}^{n} i = \frac{n(n+1)}{2}

@@ -11,8 +11,8 @@ public enum TextAlignmentSetting: String, CaseIterable, Codable, Sendable {
     public static let defaultsKey = "PreviewPlus.textAlignment"
 
     public static var current: Self {
-        get { read(from: PreviewPreferencesStore.sharedDefaults()) }
-        set { write(newValue, to: PreviewPreferencesStore.sharedDefaults()) }
+        get { read(from: PreviewPreferencesStore.storageDefaults()) }
+        set { write(newValue, to: PreviewPreferencesStore.storageDefaults()) }
     }
 
     public static func read(from defaults: UserDefaults?) -> Self {
@@ -29,11 +29,11 @@ public enum TextAlignmentSetting: String, CaseIterable, Codable, Sendable {
 
     public var title: String {
         switch self {
-        case .automatic: NSLocalizedString("Automatic", comment: "Text alignment")
-        case .left: NSLocalizedString("Left", comment: "Text alignment")
-        case .center: NSLocalizedString("Center", comment: "Text alignment")
-        case .right: NSLocalizedString("Right", comment: "Text alignment")
-        case .justified: NSLocalizedString("Justified", comment: "Text alignment")
+        case .automatic: PreviewPreferencesStore.localizedCore("Automatic", comment: "Text alignment")
+        case .left: PreviewPreferencesStore.localizedCore("Left", comment: "Text alignment")
+        case .center: PreviewPreferencesStore.localizedCore("Center", comment: "Text alignment")
+        case .right: PreviewPreferencesStore.localizedCore("Right", comment: "Text alignment")
+        case .justified: PreviewPreferencesStore.localizedCore("Justified", comment: "Text alignment")
         }
     }
 

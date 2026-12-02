@@ -47,7 +47,6 @@ public enum PreviewDataFormat: String, CaseIterable, Equatable, Sendable {
     case json
     case jsonLines
     case plist
-    case csv
     case tsv
     case sqlite
 
@@ -56,7 +55,6 @@ public enum PreviewDataFormat: String, CaseIterable, Equatable, Sendable {
         case .json: return "JSON"
         case .jsonLines: return "JSONL"
         case .plist: return "PLIST"
-        case .csv: return "CSV"
         case .tsv: return "TSV"
         case .sqlite: return "SQLITE"
         }
@@ -251,8 +249,6 @@ public enum PreviewTargetClassifier {
             return .jsonLines
         case "plist":
             return .plist
-        case "csv":
-            return .csv
         case "tsv", "tab":
             return .tsv
         case "sqlite", "sqlite3", "db", "db3":
@@ -267,9 +263,6 @@ public enum PreviewTargetClassifier {
         }
         if contentType.conforms(to: .propertyList) {
             return .plist
-        }
-        if contentType.conforms(to: .commaSeparatedText) {
-            return .csv
         }
         if contentType.conforms(to: .tabSeparatedText) {
             return .tsv

@@ -26,7 +26,7 @@ struct SamplePreviewItem: Identifiable, Hashable {
         SamplePreviewItem(
             id: "folder",
             title: "SampleFolder",
-            subtitle: "Folder tree & recursive sizing",
+            subtitle: L("Folder tree & sizes"),
             badge: "FOLDER",
             iconName: "folder.fill",
             resourceSubpath: "SampleFolder"
@@ -34,7 +34,7 @@ struct SamplePreviewItem: Identifiable, Hashable {
         SamplePreviewItem(
             id: "archive",
             title: "sample-archive.zip",
-            subtitle: "ZIP archive via libarchive",
+            subtitle: L("ZIP archive preview"),
             badge: "ZIP",
             iconName: "doc.zipper",
             resourceSubpath: "sample-archive.zip"
@@ -42,15 +42,15 @@ struct SamplePreviewItem: Identifiable, Hashable {
         SamplePreviewItem(
             id: "markdown",
             title: "sample-markdown.md",
-            subtitle: "Markdown, KaTeX math & diagrams",
+            subtitle: L("Markdown, math & diagrams"),
             badge: "MD",
-            iconName: "doc.richtext",
+            iconName: "doc.richtext.fill",
             resourceSubpath: "sample-markdown.md"
         ),
         SamplePreviewItem(
             id: "code",
             title: "sample-code.swift",
-            subtitle: "AppKit native source highlighting",
+            subtitle: L("Syntax-highlighted source code"),
             badge: "SWIFT",
             iconName: "chevron.left.forwardslash.chevron.right",
             resourceSubpath: "sample-code.swift"
@@ -58,25 +58,25 @@ struct SamplePreviewItem: Identifiable, Hashable {
         SamplePreviewItem(
             id: "json",
             title: "sample-data.json",
-            subtitle: "Lazy JSON outline tree",
+            subtitle: L("JSON outline tree"),
             badge: "JSON",
             iconName: "curlybraces",
             resourceSubpath: "sample-data.json"
         ),
         SamplePreviewItem(
-            id: "csv",
-            title: "sample-table.csv",
-            subtitle: "Sticky-header CSV table",
-            badge: "CSV",
-            iconName: "tablecells",
-            resourceSubpath: "sample-table.csv"
+            id: "tsv",
+            title: "sample-table.tsv",
+            subtitle: L("TSV table preview"),
+            badge: "TSV",
+            iconName: "tablecells.fill",
+            resourceSubpath: "sample-table.tsv"
         ),
         SamplePreviewItem(
             id: "sqlite",
             title: "sample-database.sqlite",
-            subtitle: "Read-only SQLite inspector",
+            subtitle: L("SQLite database inspector"),
             badge: "SQLITE",
-            iconName: "cylinder.split.1x2",
+            iconName: "cylinder.split.1x2.fill",
             resourceSubpath: "sample-database.sqlite"
         ),
     ]

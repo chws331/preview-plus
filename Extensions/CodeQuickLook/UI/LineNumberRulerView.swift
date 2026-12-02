@@ -8,6 +8,7 @@ import AppKit
 @MainActor
 final class LineNumberRulerView: NSRulerView {
     private weak var textView: NSTextView?
+    private var lineStartOffsets: [Int] = [0]
     var gutterBackgroundColor: NSColor = .textBackgroundColor {
         didSet { needsDisplay = true }
     }
@@ -32,6 +33,52 @@ final class LineNumberRulerView: NSRulerView {
     @available(*, unavailable)
     required init(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func updateLineIndex(for text: String) {
+        var offsets: [Int] = [0]
+        let utf16 = text.utf16
+        offsets.reserveCapacity(max(64, utf16.count / 40))
+
+        var index = utf16.startIndex
+        var offset = 0
+        while index < utf16.endIndex {
+            let unit = utf16[index]
+            if unit == 0x0D { // \r or \r\n
+                let next = utf16.index(after: index)
+                if next < utf16.endIndex, utf16[next] == 0x0A {
+                    offset += 2
+                    index = utf16.index(after: next)
+                } else {
+                    offset += 1
+                    index = next
+                }
+                offsets.append(offset)
+                continue
+            } else if unit == 0x0A || unit == 0x0085 || unit == 0x2028 || unit == 0x2029 {
+                offset += 1
+                index = utf16.index(after: index)
+                offsets.append(offset)
+                continue
+            }
+            offset += 1
+            index = utf16.index(after: index)
+        }
+        lineStartOffsets = offsets
+    }
+
+    private func lineNumber(forUTF16Offset offset: Int) -> Int {
+        var low = 0
+        var high = lineStartOffsets.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if lineStartOffsets[mid] <= offset {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return max(1, low)
     }
 
     func updateThickness(forLineCount lineCount: Int) {
@@ -74,13 +121,7 @@ final class LineNumberRulerView: NSRulerView {
         let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
 
         let startIndex = nsString.lineRange(for: NSRange(location: charRange.location, length: 0)).location
-        var lineNumber = 1
-        if startIndex > 0 {
-            let prefixRange = NSRange(location: 0, length: startIndex)
-            nsString.enumerateSubstrings(in: prefixRange, options: [.byLines, .substringNotRequired]) { _, _, _, _ in
-                lineNumber += 1
-            }
-        }
+        var lineNumber = lineNumber(forUTF16Offset: startIndex)
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: lineNumberFont,
