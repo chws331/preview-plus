@@ -54,6 +54,7 @@ def main() -> None:
     vendor_files = sorted(
         p.relative_to(ROOT).as_posix()
         for p in visible_files(vendor_dir)
+        if p.suffix in {".js", ".css"}
     )
     md_vendor_exceptions = sorted([
         "Info.plist",
@@ -278,10 +279,8 @@ def main() -> None:
         "CLANG_ENABLE_MODULES": "YES",
         "CLANG_ENABLE_OBJC_ARC": "YES",
         "DEAD_CODE_STRIPPING": "YES",
-        "DEVELOPMENT_TEAM": "2382TFX72P",
         "ENABLE_STRICT_OBJC_MSGSEND": "YES",
         "ENABLE_USER_SCRIPT_SANDBOXING": "YES",
-        "LOCALIZATION_PREFERS_STRING_CATALOGS": "YES",
         "MACOSX_DEPLOYMENT_TARGET": "15.0",
         "SDKROOT": "macosx",
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
@@ -345,7 +344,6 @@ def main() -> None:
         "APPLICATION_EXTENSION_API_ONLY": "YES",
         "CODE_SIGN_STYLE": "Automatic",
         "DEFINES_MODULE": "YES",
-        "DEVELOPMENT_TEAM": "2382TFX72P",
         "DYLIB_COMPATIBILITY_VERSION": "1",
         "DYLIB_CURRENT_VERSION": "1",
         "DYLIB_INSTALL_NAME_BASE": "@rpath",
@@ -430,7 +428,6 @@ def main() -> None:
             "APPLICATION_EXTENSION_API_ONLY": "YES",
             "CODE_SIGN_ENTITLEMENTS": entitlements_path,
             "CODE_SIGN_STYLE": "Automatic",
-            "DEVELOPMENT_TEAM": "2382TFX72P",
             "ENABLE_APP_SANDBOX": "YES",
             "ENABLE_HARDENED_RUNTIME": "YES",
             "ENABLE_USER_SELECTED_FILES": "readonly",
@@ -572,14 +569,11 @@ def main() -> None:
         "CODE_SIGN_ENTITLEMENTS": "HostApp/PreviewPlus.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
-        "DEVELOPMENT_TEAM": "2382TFX72P",
         "ENABLE_APP_SANDBOX": "YES",
         "ENABLE_HARDENED_RUNTIME": "YES",
-        "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "HostApp/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Preview Plus",
-        "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.utilities",
         "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/../Frameworks"],
         "PRODUCT_BUNDLE_IDENTIFIER": "app.previewplus$(BUNDLE_ID_SUFFIX)",
         "PRODUCT_NAME": "Preview Plus",
@@ -651,7 +645,6 @@ def main() -> None:
     test_cfg = {
         "BUNDLE_LOADER": "$(TEST_HOST)",
         "CODE_SIGN_STYLE": "Automatic",
-        "DEVELOPMENT_TEAM": "2382TFX72P",
         "GENERATE_INFOPLIST_FILE": "YES",
         "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/../Frameworks", "@loader_path/../Frameworks"],
         "PRODUCT_BUNDLE_IDENTIFIER": "app.previewplus$(BUNDLE_ID_SUFFIX).tests",

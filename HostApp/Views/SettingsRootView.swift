@@ -2,6 +2,8 @@
 //  SettingsRootView.swift
 //  PreviewPlus
 //
+//  Root split-view navigation for Preview Plus settings.
+//
 
 import AppKit
 import SwiftUI
@@ -9,10 +11,10 @@ import SwiftUI
 private enum SettingsSidebarItem: String, CaseIterable, Identifiable {
     case extensions
     case general
-    case theme
     case foldersArchives
     case markdown
-    case codeData
+    case code
+    case data
 
     var id: String { rawValue }
 
@@ -21,8 +23,8 @@ private enum SettingsSidebarItem: String, CaseIterable, Identifiable {
         case .extensions: return L("Extensions")
         case .foldersArchives: return L("Folders & Archives")
         case .markdown: return L("Markdown")
-        case .codeData: return L("Code & Data")
-        case .theme: return L("Theme")
+        case .code: return L("Code")
+        case .data: return L("Data")
         case .general: return L("General")
         }
     }
@@ -32,27 +34,22 @@ private enum SettingsSidebarItem: String, CaseIterable, Identifiable {
         case .extensions: return "puzzlepiece.extension.fill"
         case .foldersArchives: return "folder.fill"
         case .markdown: return "doc.richtext.fill"
-        case .codeData: return "chevron.left.forwardslash.chevron.right"
-        case .theme: return "paintpalette.fill"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .data: return "tablecells.fill"
         case .general: return "gearshape.fill"
         }
     }
 
     var iconRole: SettingsIconRole {
         switch self {
-        case .extensions: return .system
-        case .foldersArchives: return .feature
-        case .markdown: return .feature
-        case .codeData: return .feature
-        case .theme: return .appearance
-        case .general: return .system
+        case .extensions, .general: return .system
+        case .foldersArchives, .markdown, .code, .data: return .feature
         }
     }
 }
 
 private enum SettingsSidebarGroup: String, CaseIterable, Identifiable {
     case system
-    case appearance
     case formats
 
     var id: String { rawValue }
@@ -60,15 +57,14 @@ private enum SettingsSidebarGroup: String, CaseIterable, Identifiable {
     var items: [SettingsSidebarItem] {
         switch self {
         case .system: return [.extensions, .general]
-        case .appearance: return [.theme]
-        case .formats: return [.foldersArchives, .markdown, .codeData]
+        case .formats: return [.foldersArchives, .markdown, .code, .data]
         }
     }
 }
 
 struct SettingsRootView: View {
     @State private var selection: SettingsSidebarItem = .extensions
-    @Bindable private var model = SettingsModel.shared
+    private var model = SettingsModel.shared
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
@@ -98,18 +94,11 @@ struct SettingsRootView: View {
             detailView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle(selection.title)
-                .toolbar {
-                    if selection == .theme {
-                        ToolbarItem(placement: .automatic) {
-                            Button(L("Reset Theme")) {
-                                model.resetCurrentPreset()
-                            }
-                            .disabled(model.currentLook == model.appliedPresetDefaultLook)
-                        }
-                    }
-                }
         }
         .onAppear {
+            model.refreshFromExternalSources()
+        }
+        .onChange(of: selection) { _, _ in
             model.refreshFromExternalSources()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -126,10 +115,10 @@ struct SettingsRootView: View {
             FolderArchiveSettingsView()
         case .markdown:
             MarkdownSettingsView()
-        case .codeData:
-            CodeDataSettingsView()
-        case .theme:
-            ThemeSettingsView()
+        case .code:
+            CodeSettingsView()
+        case .data:
+            DataSettingsView()
         case .general:
             GeneralSettingsView()
         }

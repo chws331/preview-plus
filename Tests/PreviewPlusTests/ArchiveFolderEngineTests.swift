@@ -95,5 +95,43 @@ struct ArchiveFolderEngineTests {
 
         let scan = try ArchiveScanner.scan(url: zipURL, format: .zip)
         #expect(scan.rawEntries.contains(where: { $0.path.contains("hello.txt") }))
+
+        // Verify ZIP-based package extension (.jar) also inspects via libarchive
+        let jarURL = tempDir.appendingPathComponent("library.jar")
+        try FileManager.default.copyItem(at: zipURL, to: jarURL)
+        let jarScan = try ArchiveScanner.scan(url: jarURL, format: .jar)
+        #expect(jarScan.rawEntries.contains(where: { $0.path.contains("hello.txt") }))
+
+        // Verify single-file compression filename inference
+        #expect(PreviewTargetClassifier.inferredInnerFilename(for: "backup.sql.lzma", format: .lzma) == "backup.sql")
+        #expect(PreviewTargetClassifier.inferredInnerFilename(for: "dump.tar.lz", format: .lzip) == "dump.tar")
+        #expect(PreviewTargetClassifier.inferredInnerFilename(for: "notes.txt.Z", format: .compress) == "notes.txt")
+    }
+
+    @Test("ArchiveTreeBuilder merges encrypted directory flags safely")
+    func encryptedDirectoryPropagation() {
+        let entries = [
+            ArchiveRawEntry(path: "secret/", isDirectory: true, uncompressedSize: nil, isEncrypted: false),
+            ArchiveRawEntry(path: "secret/", isDirectory: true, uncompressedSize: nil, isEncrypted: true),
+            ArchiveRawEntry(path: "secret/key.txt", isDirectory: false, uncompressedSize: 32, isEncrypted: true),
+        ]
+        let built = ArchiveTreeBuilder.build(
+            from: entries,
+            showsHiddenFiles: false,
+            sortField: .name,
+            sortAscending: true
+        )
+        #expect(built.roots.first?.isEncrypted == true)
+    }
+
+    @Test("ArchiveScanner rejects uncompressed corrupt data for raw stream formats")
+    func rawStreamRequiresCompressionFilter() throws {
+        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("corrupt-\(UUID().uuidString).gz")
+        try Data("not actually gzipped".utf8).write(to: tempFile)
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        #expect(throws: Error.self) {
+            _ = try ArchiveScanner.scan(url: tempFile, format: .gzip)
+        }
     }
 }

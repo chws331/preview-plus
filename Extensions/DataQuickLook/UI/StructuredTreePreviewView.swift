@@ -2,12 +2,16 @@
 //  StructuredTreePreviewView.swift
 //  DataQuickLook
 //
+//  Expandable outline tree viewer for JSON, JSONL, Plist, and Provisioning Profiles.
+//
 
 import AppKit
 import PreviewCore
 
 @MainActor
 final class StructuredTreePreviewView: NSView {
+    private static let maxExpandedNodes = 2_000
+
     private enum ColID {
         static let key = NSUserInterfaceItemIdentifier("StructuredCol.key")
         static let type = NSUserInterfaceItemIdentifier("StructuredCol.type")
@@ -16,7 +20,6 @@ final class StructuredTreePreviewView: NSView {
 
     private let headerBar = PreviewHeaderBarView()
     private let truncationBanner = TruncationBannerView()
-    private var bannerHeightConstraint: NSLayoutConstraint!
     private let expandButton = NSButton()
     private let collapseButton = NSButton()
 
@@ -24,7 +27,6 @@ final class StructuredTreePreviewView: NSView {
     private let outlineView = FocusSafeOutlineView()
 
     private var rootNode: StructuredDataNode?
-    private var currentPalette: ResolvedThemePalette?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -55,9 +57,6 @@ final class StructuredTreePreviewView: NSView {
 
         headerBar.trailingStack.addArrangedSubview(expandButton)
         headerBar.trailingStack.addArrangedSubview(collapseButton)
-
-        truncationBanner.isHidden = true
-        bannerHeightConstraint = truncationBanner.heightAnchor.constraint(equalToConstant: 0)
 
         let keyCol = NSTableColumn(identifier: ColID.key)
         keyCol.title = PreviewPreferencesStore.localizedCore("Key", comment: "Structured key column")
@@ -112,7 +111,6 @@ final class StructuredTreePreviewView: NSView {
             truncationBanner.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
             truncationBanner.leadingAnchor.constraint(equalTo: leadingAnchor),
             truncationBanner.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bannerHeightConstraint,
 
             scrollView.topAnchor.constraint(equalTo: truncationBanner.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -121,60 +119,88 @@ final class StructuredTreePreviewView: NSView {
         ])
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateNativeSurfaceColors()
+        let visibleRows = outlineView.rows(in: outlineView.visibleRect)
+        if visibleRows.length > 0 {
+            outlineView.reloadData(
+                forRowIndexes: IndexSet(integersIn: visibleRows.location..<NSMaxRange(visibleRows)),
+                columnIndexes: IndexSet(integersIn: 0..<outlineView.numberOfColumns)
+            )
+        }
+    }
+
+    private func updateNativeSurfaceColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            headerBar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        }
+        outlineView.backgroundColor = .textBackgroundColor
+        scrollView.backgroundColor = .textBackgroundColor
+    }
+
     func display(
         url: URL,
         format: PreviewDataFormat,
         root: StructuredDataNode,
         readResult: BoundedFileReadResult,
-        palette: ResolvedThemePalette,
-        defaultExpandDepth: Int
+        appearanceMode: AppearanceMode,
+        defaultExpandDepth: Int,
+        isRowTruncated: Bool = false
     ) {
         rootNode = root
-        currentPalette = palette
         outlineView.hasUserClickedInside = false
-        appearance = AppearanceMode.current.preferredNSAppearance
+        appearance = appearanceMode.preferredNSAppearance
 
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        let sizeText = formatter.string(fromByteCount: readResult.totalFileSize)
+        let sizeText = PreviewFormatting.fileByteFormatter.string(fromByteCount: readResult.totalFileSize)
         headerBar.configure(
             badge: format.badgeTitle,
             title: url.lastPathComponent,
-            subtitle: "\(root.displayValue) · \(sizeText)",
-            palette: palette
+            subtitle: "\(root.displayValue) · \(sizeText)"
         )
-
-        layer?.backgroundColor = palette.background.cgColor
-        headerBar.layer?.backgroundColor = palette.background.cgColor
-        outlineView.backgroundColor = palette.background
-        scrollView.backgroundColor = palette.background
+        updateNativeSurfaceColors()
 
         if readResult.isTruncated {
             truncationBanner.configure(displayedBytes: readResult.data.count, totalBytes: readResult.totalFileSize)
-            truncationBanner.isHidden = false
-            bannerHeightConstraint.isActive = false
+            truncationBanner.setBannerVisible(true)
+        } else if isRowTruncated {
+            truncationBanner.configure(
+                customMessage: String.localizedStringWithFormat(
+                    PreviewPreferencesStore.localizedCore("Showing the first %d rows", comment: "Row limit banner"),
+                    root.childCount
+                )
+            )
+            truncationBanner.setBannerVisible(true)
         } else {
-            truncationBanner.isHidden = true
-            bannerHeightConstraint.isActive = true
+            truncationBanner.setBannerVisible(false)
         }
 
         outlineView.reloadData()
-        expand(nodes: root.children, remainingDepth: max(0, defaultExpandDepth))
+        var budget = Self.maxExpandedNodes
+        expand(nodes: root.children, remainingDepth: max(0, defaultExpandDepth), budget: &budget)
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
         assert(QuickLookFirstResponderPolicy.claimsFirstResponderOnLoad == false)
     }
 
-    private func expand(nodes: [StructuredDataNode], remainingDepth: Int) {
-        guard remainingDepth > 0 else { return }
+    private func expand(nodes: [StructuredDataNode], remainingDepth: Int, budget: inout Int) {
+        guard remainingDepth > 0, budget > 0 else { return }
         for node in nodes where node.isExpandable {
+            guard budget > 0 else { break }
+            budget -= 1
             outlineView.expandItem(node)
             if remainingDepth > 1 {
-                expand(nodes: node.children, remainingDepth: remainingDepth - 1)
+                expand(nodes: node.children, remainingDepth: remainingDepth - 1, budget: &budget)
             }
         }
     }
 
     @objc private func expandAll(_ _: NSButton) {
-        outlineView.expandItem(nil, expandChildren: true)
+        guard let rootNode else { return }
+        var budget = Self.maxExpandedNodes
+        let topNodes = rootNode.isExpandable ? rootNode.children : [rootNode]
+        expand(nodes: topNodes, remainingDepth: Int.max, budget: &budget)
     }
 
     @objc private func collapseAll(_ _: NSButton) {
@@ -207,29 +233,23 @@ final class StructuredTreePreviewView: NSView {
             outlineView.item(atRow: $0) as? StructuredDataNode
         }
         guard !nodes.isEmpty else { return false }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        return pasteboard.setString(nodes.map(\.rawCopyString).joined(separator: "\n"), forType: .string)
+        return PreviewPasteboard.copy(nodes.map(\.rawCopyString).joined(separator: "\n"), beepOnFailure: false)
     }
 
     @objc private func copyValuesAction(_ _: NSMenuItem) {
         let nodes = selectedOrClickedNodes()
         guard !nodes.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(nodes.map(\.rawCopyString).joined(separator: "\n"), forType: .string)
+        PreviewPasteboard.copy(nodes.map(\.rawCopyString).joined(separator: "\n"), beepOnFailure: false)
     }
 
     @objc private func copyKeyPathsAction(_ _: NSMenuItem) {
         let nodes = selectedOrClickedNodes()
         guard !nodes.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(nodes.map(\.keyPath).joined(separator: "\n"), forType: .string)
+        PreviewPasteboard.copy(nodes.map(\.keyPath).joined(separator: "\n"), beepOnFailure: false)
     }
 
     private func valueColor(for kind: StructuredValueKind) -> NSColor {
-        let isDark = currentPalette?.colorScheme == .dark
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         switch kind {
         case .string:
             return isDark
@@ -300,43 +320,32 @@ extension StructuredTreePreviewView: NSOutlineViewDataSource, NSOutlineViewDeleg
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let tableColumn, let node = item as? StructuredDataNode else { return nil }
         let id = tableColumn.identifier
-        let cell: NSTableCellView
-        let label: NSTextField
 
-        if let reused = outlineView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView,
-           let existing = reused.textField {
-            cell = reused
-            label = existing
-        } else {
-            cell = NSTableCellView()
-            cell.identifier = id
-            label = NSTextField(labelWithString: "")
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.lineBreakMode = .byTruncatingTail
-            cell.textField = label
-            cell.addSubview(label)
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-                label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-                label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            ])
-        }
+        let text: String
+        let font: NSFont
+        let textColor: NSColor
 
         switch id {
         case ColID.key:
-            label.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
-            label.textColor = currentPalette?.link ?? .labelColor
-            label.stringValue = node.key
+            text = node.key
+            font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+            textColor = .linkColor
         case ColID.type:
-            label.font = .systemFont(ofSize: 11, weight: .regular)
-            label.textColor = .secondaryLabelColor
-            label.stringValue = node.kind.badgeLabel
+            text = node.kind.badgeLabel
+            font = .systemFont(ofSize: 11, weight: .regular)
+            textColor = .secondaryLabelColor
         default:
-            label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-            label.textColor = valueColor(for: node.kind)
-            label.stringValue = node.displayValue
+            text = node.displayValue
+            font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            textColor = valueColor(for: node.kind)
         }
 
-        return cell
+        return PreviewTableCellFactory.makeTextCell(
+            identifier: id,
+            in: outlineView,
+            text: text,
+            font: font,
+            textColor: textColor
+        )
     }
 }

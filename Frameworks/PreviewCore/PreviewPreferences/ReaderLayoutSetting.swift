@@ -29,10 +29,10 @@ public struct ReaderLayoutSetting: Equatable, Codable, Sendable {
     ) {
         self.boldText = boldText
         self.isCustomized = isCustomized
-        self.lineSpacing = lineSpacing
-        self.characterSpacingPercent = characterSpacingPercent
-        self.wordSpacingPercent = wordSpacingPercent
-        self.marginsPercent = marginsPercent
+        self.lineSpacing = Self.clamp(lineSpacing, to: Self.lineSpacingRange)
+        self.characterSpacingPercent = Self.clamp(characterSpacingPercent, to: Self.characterSpacingRange)
+        self.wordSpacingPercent = Self.clamp(wordSpacingPercent, to: Self.wordSpacingRange)
+        self.marginsPercent = Self.clamp(marginsPercent, to: Self.marginsRange)
     }
 
     public var effective: Self {

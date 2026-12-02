@@ -44,9 +44,7 @@ nonisolated extension MarkdownHTML {
     }
     """
 
-    /// JS body of `function renderMath()`. Shared between inline and lazy
-    /// modes — only the surrounding wiring (immediate run vs. deferred-on-load)
-    /// differs.
+    /// JS body of `function renderMath()`.
     private static let katexRenderMathBody = """
     \(mathElementRenderer)
     function renderMath() {
@@ -90,7 +88,7 @@ nonisolated extension MarkdownHTML {
     /// `render()` runs on every display, so the disk read happens once.
     static let dompurifyBlock = bundledVendorScriptTag("purify.min", subdir: "Vendor/DOMPurify")
 
-    static func katexHead(mode: VendorLoading) -> VendorEmission {
+    static var katexHead: VendorEmission {
         guard !cachedKatexScriptTag.isEmpty else {
             return VendorEmission(head: katexFallbackScript)
         }
@@ -111,16 +109,13 @@ nonisolated extension MarkdownHTML {
         </script>
         """
 
-        switch mode {
-        case .inline:
-            return VendorEmission(
-                head: "<style>\(cachedKatexCSS)</style>",
-                body: """
-                \(cachedKatexScriptTag)
-                \(initScript)
-                \(cachedCopyTexScriptTag)
-                """
-            )
-        }
+        return VendorEmission(
+            head: "<style>\(cachedKatexCSS)</style>",
+            body: """
+            \(cachedKatexScriptTag)
+            \(initScript)
+            \(cachedCopyTexScriptTag)
+            """
+        )
     }
 }

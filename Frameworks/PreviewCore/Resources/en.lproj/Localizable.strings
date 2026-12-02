@@ -1,9 +1,4 @@
 /* PreviewCore — English */
-"Folders & Archives" = "Folders & Archives";
-"Markdown" = "Markdown";
-"Source Code" = "Source Code";
-"Structured Data" = "Structured Data";
-
 "Automatic" = "Automatic";
 "Left" = "Left";
 "Center" = "Center";
@@ -70,6 +65,8 @@
 "%d tables" = "%d tables";
 "No user tables found" = "No user tables found";
 "Showing the first %d rows" = "Showing the first %d rows";
+"Showing the first %d columns" = "Showing the first %d columns";
+"Failed to query table." = "Failed to query table.";
 "Tables" = "Tables";
 "Copy Value" = "Copy Value";
 "Copy Key Path" = "Copy Key Path";
@@ -78,6 +75,11 @@
 "Key" = "Key";
 "Type" = "Type";
 "Value" = "Value";
+"{ %d keys }" = "{ %d keys }";
+"[ %d items ]" = "[ %d items ]";
+"<%d bytes>" = "<%d bytes>";
+"<BLOB %d bytes>" = "<BLOB %d bytes>";
+"Column %d" = "Column %d";
 "%d rows × %d cols" = "%d rows × %d cols";
 "Copy Cell" = "Copy Cell";
 "Copy Row (TSV)" = "Copy Row (TSV)";
@@ -86,19 +88,18 @@
 "Cancel" = "Cancel";
 "Open" = "Open";
 "Always Allow" = "Always Allow";
-"Copy Markdown" = "Copy Markdown";
 "Copy Markdown source to clipboard" = "Copy Markdown source to clipboard";
+"Copy Mermaid source to clipboard" = "Copy Mermaid source to clipboard";
+"Copy Jupyter Notebook JSON to clipboard" = "Copy Jupyter Notebook JSON to clipboard";
 "Wrap code" = "Wrap code";
 "Unwrap code" = "Unwrap code";
 "Copy code" = "Copy code";
 "Code copied" = "Code copied";
-"Expand Table" = "Expand Table";
 "KaTeX renderer is unavailable.\n\n" = "KaTeX renderer is unavailable.\n\n";
 "Mermaid diagram" = "Mermaid diagram";
 "Zoom Out" = "Zoom Out";
 "Reset zoom" = "Reset zoom";
 "Zoom In" = "Zoom In";
-"Open in Window" = "Open in Window";
 "This diagram type is not supported." = "This diagram type is not supported.";
 "The diagram has a syntax error." = "The diagram has a syntax error.";
 "The diagram is not valid." = "The diagram is not valid.";
@@ -106,7 +107,11 @@
 "The diagram could not be drawn." = "The diagram could not be drawn.";
 "Line %d, column %d" = "Line %d, column %d";
 "This diagram is empty." = "This diagram is empty.";
-"Empty diagram. Click to add Mermaid source." = "Empty diagram. Click to add Mermaid source.";
 "Mermaid renderer is unavailable.\n\n" = "Mermaid renderer is unavailable.\n\n";
 "Footnote %d" = "Footnote %d";
 "Back to reference %d" = "Back to reference %d";
+"%d cells" = "%d cells";
+"Showing first %1$d of %2$d cells." = "Showing first %1$d of %2$d cells.";
+"… [truncated]" = "… [truncated]";
+"Notebook output image" = "Notebook output image";
+"Notebook SVG output" = "Notebook SVG output";

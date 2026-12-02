@@ -12,9 +12,16 @@ public enum BackgroundWork {
         priority: TaskPriority = .userInitiated,
         operation: @Sendable @escaping () throws -> T
     ) async throws -> T {
-        let task = Task.detached(priority: priority) { try operation() }
+        try Task.checkCancellation()
+        let task = Task.detached(priority: priority) {
+            try Task.checkCancellation()
+            return try operation()
+        }
         return try await withTaskCancellationHandler {
-            try await task.value
+            if Task.isCancelled {
+                task.cancel()
+            }
+            return try await task.value
         } onCancel: {
             task.cancel()
         }
@@ -26,7 +33,10 @@ public enum BackgroundWork {
     ) async -> T {
         let task = Task.detached(priority: priority) { operation() }
         return await withTaskCancellationHandler {
-            await task.value
+            if Task.isCancelled {
+                task.cancel()
+            }
+            return await task.value
         } onCancel: {
             task.cancel()
         }

@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import PreviewCore
 import SwiftUI
 
 private struct ExtensionModuleCardInfo: Identifiable {
@@ -22,25 +23,25 @@ struct ExtensionsOnboardingView: View {
             id: "archive",
             title: L("Folders & Archives"),
             iconName: "folder.fill",
-            formats: "Folder, ZIP, RAR, 7z, TAR, GZ, BZ2, XZ"
+            formats: "\(PreviewPreferencesStore.localizedCore("Folder", comment: "Folder kind fallback")), ZIP, RAR, 7z, TAR, IPA, APK, JAR, PKG, ISO, DEB"
         ),
         ExtensionModuleCardInfo(
             id: "markdown",
             title: L("Markdown"),
             iconName: "doc.richtext.fill",
-            formats: "MD, Markdown, MDX, LaTeX, Mermaid"
+            formats: "MD, MDX, Mermaid (.mmd), Jupyter (.ipynb), KaTeX Math"
         ),
         ExtensionModuleCardInfo(
             id: "code",
             title: L("Source Code"),
             iconName: "chevron.left.forwardslash.chevron.right",
-            formats: "Swift, Python, JS/TS, Go, Rust, YAML, TOML, Dockerfile, Log"
+            formats: "Swift, TS, Python, Go, Rust, Vue/Svelte, Zig, YAML, TOML, SRT/VTT"
         ),
         ExtensionModuleCardInfo(
             id: "data",
             title: L("Structured Data"),
             iconName: "tablecells.fill",
-            formats: "JSON, JSONC, JSONL, Plist, TSV, SQLite"
+            formats: "JSON, HAR, JSONL, Plist, TSV/PSV, SQLite, GeoPackage, MobileProvision"
         ),
     ]
 
@@ -165,8 +166,9 @@ struct ExtensionsOnboardingView: View {
                                 .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
                         )
                         .contentShape(Rectangle())
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                         .onTapGesture {
-                            sampleController.selectedID = item.id
+                            sampleController.select(item)
                             isSampleListFocused = true
                         }
                     }
@@ -174,32 +176,21 @@ struct ExtensionsOnboardingView: View {
                 .focusable()
                 .focused($isSampleListFocused)
                 .focusEffectDisabled()
-                .onAppear {
-                    isSampleListFocused = true
-                }
                 .onKeyPress(.space) {
                     sampleController.togglePreviewForSelected()
                     return .handled
                 }
                 .onKeyPress(.upArrow) {
-                    moveSampleSelection(by: -1)
+                    sampleController.moveSelection(by: -1)
                     return .handled
                 }
                 .onKeyPress(.downArrow) {
-                    moveSampleSelection(by: 1)
+                    sampleController.moveSelection(by: 1)
                     return .handled
                 }
             }
         }
         .formStyle(.grouped)
-    }
-
-    private func moveSampleSelection(by delta: Int) {
-        let items = SamplePreviewItem.all
-        guard !items.isEmpty else { return }
-        let currentIndex = items.firstIndex { $0.id == sampleController.selectedID } ?? 0
-        let nextIndex = max(0, min(items.count - 1, currentIndex + delta))
-        sampleController.selectedID = items[nextIndex].id
     }
 
     private func openQuickLookExtensionsSettings() {

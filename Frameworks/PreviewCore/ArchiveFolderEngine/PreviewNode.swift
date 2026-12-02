@@ -28,7 +28,6 @@ public struct ArchiveRawEntry: Equatable, Sendable {
     public let path: String
     public let isDirectory: Bool
     public let uncompressedSize: Int64?
-    public let compressedSize: Int64?
     public let modifiedDate: Date?
     public let isEncrypted: Bool
 
@@ -36,14 +35,12 @@ public struct ArchiveRawEntry: Equatable, Sendable {
         path: String,
         isDirectory: Bool,
         uncompressedSize: Int64? = nil,
-        compressedSize: Int64? = nil,
         modifiedDate: Date? = nil,
         isEncrypted: Bool = false
     ) {
         self.path = path
         self.isDirectory = isDirectory
         self.uncompressedSize = uncompressedSize
-        self.compressedSize = compressedSize
         self.modifiedDate = modifiedDate
         self.isEncrypted = isEncrypted
     }
@@ -222,6 +219,14 @@ public struct ArchiveTreeSummary: Equatable, Sendable {
 public enum ArchiveTreeBuilder {
     public static let maximumEntries = 100_000
 
+    public static func saturatingAdd(_ lhs: Int64, _ rhs: Int64) -> Int64 {
+        let (result, overflow) = lhs.addingReportingOverflow(rhs)
+        if overflow {
+            return rhs >= 0 ? Int64.max : Int64.min
+        }
+        return result
+    }
+
     private final class BuilderFolder {
         let name: String
         let relativePath: String
@@ -297,7 +302,7 @@ public enum ArchiveTreeBuilder {
                         if isLastExplicitDir, let date = entry.modifiedDate {
                             existing.modifiedDate = date
                         }
-                        if entry.isEncrypted {
+                        if isLastExplicitDir && entry.isEncrypted {
                             existing.isEncrypted = true
                         }
                         cursor = existing
@@ -344,7 +349,7 @@ public enum ArchiveTreeBuilder {
                 totalFolders += 1
                 let subChildren = materialize(sub)
                 let summedSize = subChildren.reduce(into: Int64(0)) { acc, node in
-                    acc += node.byteSize ?? 0
+                    acc = ArchiveTreeBuilder.saturatingAdd(acc, node.byteSize ?? 0)
                 }
                 let latestChildDate = subChildren.compactMap(\.modifiedDate).max()
                 let folderNode = PreviewNode(
@@ -363,7 +368,7 @@ public enum ArchiveTreeBuilder {
 
             for fileNode in folder.childFiles.values {
                 totalFiles += 1
-                totalBytes += fileNode.byteSize ?? 0
+                totalBytes = ArchiveTreeBuilder.saturatingAdd(totalBytes, fileNode.byteSize ?? 0)
                 list.append(fileNode)
             }
 

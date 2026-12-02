@@ -10,15 +10,6 @@ public enum PreviewExtensionGroup: String, CaseIterable, Codable, Hashable, Send
     case markdown
     case code
     case data
-
-    public var title: String {
-        switch self {
-        case .archiveFolder: return PreviewPreferencesStore.localizedCore("Folders & Archives", comment: "Extension group")
-        case .markdown: return PreviewPreferencesStore.localizedCore("Markdown", comment: "Extension group")
-        case .code: return PreviewPreferencesStore.localizedCore("Source Code", comment: "Extension group")
-        case .data: return PreviewPreferencesStore.localizedCore("Structured Data", comment: "Extension group")
-        }
-    }
 }
 
 public struct IgnoredExtensionsSetting: Equatable, Codable, Sendable {
@@ -91,16 +82,11 @@ public struct IgnoredExtensionsSetting: Equatable, Codable, Sendable {
 
         let filename = url.lastPathComponent.lowercased()
         for candidate in ignored {
-            if filename.hasSuffix(".\(candidate)") {
-                return true
-            }
-            if filename == candidate {
+            if filename.hasSuffix(".\(candidate)") || filename == candidate {
                 return true
             }
         }
-
-        let ext = Self.normalize(url.pathExtension)
-        return !ext.isEmpty && ignored.contains(ext)
+        return false
     }
 
     public static func guardNotIgnored(

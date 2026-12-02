@@ -2,6 +2,8 @@
 //  IgnoreExtensionsEditorView.swift
 //  PreviewPlus
 //
+//  Editable tag list for ignored file extensions per Quick Look group.
+//
 
 import PreviewCore
 import SwiftUI
@@ -17,7 +19,14 @@ struct IgnoreExtensionsEditorView: View {
         model.ignoredExtensions.extensions(for: group)
     }
 
-    static var footerText: String {
+    private var parsedDraftTokens: [String] {
+        draftExtension
+            .split(whereSeparator: { $0 == "," || $0.isWhitespace })
+            .map { IgnoredExtensionsSetting.normalize(String($0)) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static var footerText: String {
         L("Ignored extensions return control to macOS's built-in default preview (not third-party Quick Look apps). To hand an entire category to another app, turn off its extension in System Settings.")
     }
 
@@ -33,7 +42,7 @@ struct IgnoreExtensionsEditorView: View {
                 Button(L("Add")) {
                     addDraft()
                 }
-                .disabled(IgnoredExtensionsSetting.normalize(draftExtension).isEmpty)
+                .disabled(parsedDraftTokens.isEmpty)
             }
 
             if !ignoredList.isEmpty {
@@ -50,6 +59,8 @@ struct IgnoreExtensionsEditorView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(String.localizedStringWithFormat(L("Remove .%@"), ext))
+                            .help(String.localizedStringWithFormat(L("Remove .%@"), ext))
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -67,12 +78,13 @@ struct IgnoreExtensionsEditorView: View {
     }
 
     private func addDraft() {
-        let tokens = draftExtension
-            .split(whereSeparator: { $0 == "," || $0.isWhitespace })
-            .map(String.init)
+        let tokens = parsedDraftTokens
+        guard !tokens.isEmpty else { return }
+        var updated = model.ignoredExtensions
         for token in tokens {
-            model.ignoredExtensions.add(token, to: group)
+            updated.add(token, to: group)
         }
+        model.ignoredExtensions = updated
         draftExtension = ""
     }
 }

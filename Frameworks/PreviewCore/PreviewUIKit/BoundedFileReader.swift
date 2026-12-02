@@ -33,12 +33,14 @@ public enum BoundedFileReader {
             try handle.seek(toOffset: 0)
         }
 
-        let data = try handle.read(upToCount: limit + 1) ?? Data()
+        var data = try handle.read(upToCount: limit + 1) ?? Data()
         let isTruncated = data.count > limit || totalFileSize > Int64(limit)
-        let prefixData = data.count > limit ? data.prefix(limit) : data
+        if data.count > limit {
+            data.removeLast(data.count - limit)
+        }
         return BoundedFileReadResult(
-            data: Data(prefixData),
-            totalFileSize: max(totalFileSize, Int64(prefixData.count)),
+            data: data,
+            totalFileSize: max(totalFileSize, Int64(data.count)),
             isTruncated: isTruncated
         )
     }
@@ -46,51 +48,110 @@ public enum BoundedFileReader {
     public static func decodeUTF8Prefix(from data: Data, isTruncated: Bool) -> String {
         guard !data.isEmpty else { return "" }
 
-        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
-            let sliced = trimIncompleteTrailingUTF8(Data(data.dropFirst(3)), isTruncated: isTruncated)
-            if let str = String(data: sliced, encoding: .utf8) {
+        // Check 4-byte UTF-32 BOMs before 2-byte UTF-16 BOMs (FF FE 00 00 starts with FF FE).
+        if data.starts(with: [0xFF, 0xFE, 0x00, 0x00]) {
+            let payload = trimmedUTF32(data.dropFirst(4), isTruncated: isTruncated)
+            if let str = String(data: payload, encoding: .utf32LittleEndian) {
                 return str
             }
         }
-        if data.starts(with: [0xFE, 0xFF]),
-           let str = String(data: trimmedUTF16(data, bigEndian: true, isTruncated: isTruncated), encoding: .utf16BigEndian) {
-            return str
+        if data.starts(with: [0x00, 0x00, 0xFE, 0xFF]) {
+            let payload = trimmedUTF32(data.dropFirst(4), isTruncated: isTruncated)
+            if let str = String(data: payload, encoding: .utf32BigEndian) {
+                return str
+            }
         }
-        if data.starts(with: [0xFF, 0xFE]),
-           let str = String(data: trimmedUTF16(data, bigEndian: false, isTruncated: isTruncated), encoding: .utf16LittleEndian) {
-            return str
+
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+            let sliced = trimIncompleteTrailingUTF8(data.dropFirst(3), isTruncated: isTruncated)
+            return String(data: sliced, encoding: .utf8) ?? String(decoding: sliced, as: UTF8.self)
+        }
+        if data.starts(with: [0xFE, 0xFF]) {
+            let payload = trimmedUTF16(data.dropFirst(2), bigEndian: true, isTruncated: isTruncated)
+            if let str = String(data: payload, encoding: .utf16BigEndian) {
+                return str
+            }
+        }
+        if data.starts(with: [0xFF, 0xFE]) {
+            let payload = trimmedUTF16(data.dropFirst(2), bigEndian: false, isTruncated: isTruncated)
+            if let str = String(data: payload, encoding: .utf16LittleEndian) {
+                return str
+            }
         }
 
         let cleanUTF8 = trimIncompleteTrailingUTF8(data, isTruncated: isTruncated)
         if let utf8 = String(data: cleanUTF8, encoding: .utf8) {
             return utf8
         }
-        if let latin1 = String(data: data, encoding: .isoLatin1) {
-            return latin1
+        return String(decoding: cleanUTF8, as: UTF8.self)
+    }
+
+    public static func looksLikeMPEGTransportStream(_ data: Data) -> Bool {
+        let sample = data.prefix(4_096)
+        guard !sample.isEmpty else { return false }
+
+        let bytes = Array(sample)
+        let layouts: [(packetSize: Int, syncOffset: Int)] = [
+            (188, 0),
+            (192, 4),
+            (204, 0),
+        ]
+
+        for layout in layouts {
+            let minPackets = 3
+            guard bytes.count >= layout.syncOffset + layout.packetSize * (minPackets - 1) + 1 else {
+                continue
+            }
+            var packetIndex = 0
+            var matched = true
+            while layout.syncOffset + packetIndex * layout.packetSize < bytes.count && packetIndex < 5 {
+                if bytes[layout.syncOffset + packetIndex * layout.packetSize] != 0x47 {
+                    matched = false
+                    break
+                }
+                packetIndex += 1
+            }
+            if matched && packetIndex >= minPackets {
+                return true
+            }
         }
-        return String(decoding: data, as: UTF8.self)
+
+        return false
     }
 
     public static func looksBinary(_ data: Data) -> Bool {
         guard !data.isEmpty else { return false }
-        if data.starts(with: [0xFE, 0xFF]) || data.starts(with: [0xFF, 0xFE]) {
+        if data.starts(with: [0xFE, 0xFF])
+            || data.starts(with: [0xFF, 0xFE])
+            || data.starts(with: [0x00, 0x00, 0xFE, 0xFF]) {
             return false
         }
         let sample = data.prefix(8_192)
-        return sample.contains(0)
+        var suspiciousControlCount = 0
+        for byte in sample {
+            if byte == 0 {
+                return true
+            }
+            // Allow \t (0x09), \n (0x0A), \v (0x0B), \f (0x0C), \r (0x0D), and ESC (0x1B) for ANSI logs.
+            if byte < 0x09 || (byte >= 0x0E && byte < 0x20 && byte != 0x1B) || byte == 0x7F {
+                suspiciousControlCount += 1
+            }
+        }
+        return suspiciousControlCount >= 4 && suspiciousControlCount * 100 > sample.count
     }
 
     private static func trimIncompleteTrailingUTF8(_ data: Data, isTruncated: Bool) -> Data {
         guard isTruncated, !data.isEmpty else { return data }
 
         // Walk back at most 4 bytes if the cut landed inside a multi-byte UTF-8 sequence.
-        var end = data.count
+        var cursor = data.endIndex
         var continuationCount = 0
-        while end > 0 && continuationCount < 4 {
-            let byte = data[data.index(data.startIndex, offsetBy: end - 1)]
+        while cursor > data.startIndex && continuationCount < 4 {
+            let prev = data.index(before: cursor)
+            let byte = data[prev]
             if (byte & 0xC0) == 0x80 {
                 continuationCount += 1
-                end -= 1
+                cursor = prev
             } else if byte >= 0xC0 {
                 let expectedLength: Int
                 if (byte & 0xE0) == 0xC0 {
@@ -104,7 +165,7 @@ public enum BoundedFileReader {
                 }
                 let actualLength = continuationCount + 1
                 if actualLength < expectedLength {
-                    return Data(data.prefix(end - 1))
+                    return data[..<prev]
                 }
                 return data
             } else {
@@ -116,16 +177,22 @@ public enum BoundedFileReader {
 
     private static func trimmedUTF16(_ data: Data, bigEndian: Bool, isTruncated: Bool) -> Data {
         guard isTruncated else { return data }
-        var trimmed = data.count % 2 != 0 ? Data(data.dropLast()) : data
+        var trimmed = data.count % 2 != 0 ? data.dropLast() : data
         if trimmed.count >= 4 {
             let lastTwoStart = trimmed.index(trimmed.endIndex, offsetBy: -2)
             let b0 = trimmed[lastTwoStart]
             let b1 = trimmed[trimmed.index(after: lastTwoStart)]
             let codeUnit = bigEndian ? (UInt16(b0) << 8 | UInt16(b1)) : (UInt16(b1) << 8 | UInt16(b0))
             if (0xD800...0xDBFF).contains(codeUnit) {
-                trimmed = Data(trimmed.dropLast(2))
+                trimmed = trimmed.dropLast(2)
             }
         }
         return trimmed
+    }
+
+    private static func trimmedUTF32(_ data: Data, isTruncated: Bool) -> Data {
+        guard isTruncated else { return data }
+        let rem = data.count % 4
+        return rem == 0 ? data : data.dropLast(rem)
     }
 }

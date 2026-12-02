@@ -43,7 +43,7 @@ nonisolated extension MarkdownHTML {
     /// The class rules live here, not with the in-page highlighter, because a
     /// page whose code arrived highlighted from the renderer never loads that
     /// runtime, yet its spans still need their colors.
-    static let stylesheet = baseStylesheet + "\n" + highlightThemeCSS + "\n" + tableControlsCSS
+    static let stylesheet = baseStylesheet + "\n" + highlightThemeCSS
 
     /// Pele's SVG reads its colours from these, so diagrams follow the theme,
     /// appearance changes and the paper palette without a re-render. Shared by
@@ -96,12 +96,6 @@ nonisolated extension MarkdownHTML {
     static let diagramVariablesCSS = (diagramColorVariables + diagramStyleVariables)
         .map { "\($0.name): \($0.value);" }
         .joined(separator: "\n") + "\n" + diagramFontVariableCSS
-    static let diagramColorVariableNamesJS = "["
-        + diagramColorVariables.map { javaScriptStringLiteral($0.name) }.joined(separator: ", ") + "]"
-    static let diagramStyleVariablesJS = "{"
-        + diagramStyleVariables
-            .map { "\(javaScriptStringLiteral($0.name)): \(javaScriptStringLiteral($0.value))" }
-            .joined(separator: ", ") + "}"
 
     /// Options every `pele.render` call shares, in the preview and the editor.
     /// Copying the object reads the body's font and size, so theme changes
@@ -190,245 +184,6 @@ nonisolated extension MarkdownHTML {
     font-size: 0.88em;
     """
 
-    /// Marks a page as the app's release notes (see `ReleaseNotesFormatter`):
-    /// an empty element with this class at the top of the Markdown turns on
-    /// `releaseNotesCSS`. Keyed on the content, not the page, so it holds when
-    /// an update swaps the article in place.
-    static let releaseNotesClass = "mdp-release-notes"
-    /// The element itself; a page whose Markdown holds it gets
-    /// `releaseNotesCSS`, and no other page does.
-    static let releaseNotesMarker = "<div class=\"\(releaseNotesClass)\"></div>"
-    /// Every rule is scoped to an article that holds the marker.
-    private static let releaseNotesPage = "article.markdown-body:has(> .\(releaseNotesClass))"
-
-    /// Lays the release notes out as a changelog page: per release a gray
-    /// date, a large serif title, the version in a pill, a bold intro and the
-    /// items in columns. The Markdown is
-    ///
-    ///     October 28, 2026
-    ///     ### Title
-    ///     `v0.0.70`
-    ///
-    ///     Intro.
-    ///
-    ///     - **Item title**
-    ///
-    ///       Text.
-    ///
-    ///       <span class="mdp-rn-shipped">…Shipped by …</span>
-    ///
-    ///       <span class="mdp-rn-links">[#1](…)</span>
-    ///
-    /// under `# Year` and `## Month` headings, which only the outline shows.
-    /// Blank source lines keep their spacer elements in the page, so the
-    /// rules allow one between blocks; the spacing here replaces them.
-    static let releaseNotesCSS = """
-    \(releaseNotesPage) {
-        --mdp-rn-muted: color-mix(in srgb, var(--text) 55%, transparent);
-    }
-    \(releaseNotesPage) > :is(.\(releaseNotesClass), .md-source-blank-line) {
-        display: none;
-    }
-    /* Year and month are the outline's rail, not page labels: each release
-       shows its own date. They stay in the flow at zero size, so the
-       outline still scrolls to them. */
-    \(releaseNotesPage) > :is(h1, h2) {
-        border: 0;
-        font-size: 0;
-        height: 0;
-        line-height: 0;
-        margin: 0;
-        overflow: hidden;
-        padding: 0;
-    }
-    /* The date opens a release; the first one opens the page. */
-    \(releaseNotesPage) > p:has(+ h3) {
-        color: var(--mdp-rn-muted);
-        margin-top: 4.5em;
-    }
-    \(releaseNotesPage) > .\(releaseNotesClass) + .md-source-blank-line + h1 + h2 + p:has(+ h3) {
-        margin-top: 0;
-    }
-    \(releaseNotesPage) > h3 {
-        font-family: ui-serif, "New York", Georgia, serif;
-        font-size: 2.6em;
-        font-weight: 400;
-        letter-spacing: -0.02em;
-        line-height: 1.1;
-        margin-top: 0.15em;
-        text-wrap: balance;
-    }
-    /* The version pill. */
-    \(releaseNotesPage) > h3 + p { margin-top: 1.1em; }
-    \(releaseNotesPage) > h3 + p > code {
-        background: transparent;
-        border: 1px solid var(--grid);
-        border-radius: 999px;
-        color: var(--text);
-        font-family: inherit;
-        font-size: 0.923em;
-        font-weight: 500;
-        padding: 0.25em 0.75em;
-    }
-    /* The intro. */
-    \(releaseNotesPage) > h3 + p + .md-source-blank-line + p {
-        font-size: 1.154em;
-        font-weight: 600;
-        line-height: 1.45;
-        margin-top: 1.6em;
-        max-width: 36em;
-    }
-    /* The items in two columns, or one when two would be narrower than
-       15em: each column is at least half the row (less the gap), so a third
-       never fits. */
-    \(releaseNotesPage) > ul {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(max(15em, calc((100% - 3em) / 2)), 1fr));
-        gap: 2.4em 3em;
-        margin-top: 2.6em;
-        padding-inline-start: 0;
-    }
-    \(releaseNotesPage) > ul > li { display: block; margin: 0; }
-    \(releaseNotesPage) > ul > li::before { content: none; }
-    \(releaseNotesPage) > ul > li > p { margin-top: 0.5em; }
-    \(releaseNotesPage) > ul > li > p:first-child { margin-top: 0; }
-    \(releaseNotesPage) > ul > li > p:first-child > strong:only-child {
-        font-size: 1.154em;
-        font-weight: 500;
-    }
-    \(releaseNotesPage) > ul > li > p:not(:first-child),
-    \(releaseNotesPage) > ul > li > p:first-child:not(:has(> strong:only-child)) {
-        color: var(--mdp-rn-muted);
-        line-height: 1.55;
-    }
-    /* Who shipped it: avatars, then the first name in medium weight. */
-    \(releaseNotesPage) > ul > li > p:has(> .mdp-rn-shipped) {
-        color: var(--text);
-        margin-top: 1.2em;
-    }
-    \(releaseNotesPage) .mdp-rn-shipped {
-        align-items: center;
-        display: inline-flex;
-        gap: 0.4em;
-    }
-    \(releaseNotesPage) .mdp-rn-shipped img {
-        background: var(--code-bg);
-        border-radius: 50%;
-        height: 1.85em;
-        object-fit: cover;
-        width: 1.85em;
-    }
-    \(releaseNotesPage) .mdp-rn-shipped img:last-of-type { margin-inline-end: 0.3em; }
-    \(releaseNotesPage) .mdp-rn-name { font-weight: 500; }
-    /* Pull requests and issues as pills, each with its icon; "+N" opens
-       the release, which lists the rest. */
-    \(releaseNotesPage) > ul > li > p:has(> .mdp-rn-links) { margin-top: 0.8em; }
-    \(releaseNotesPage) .mdp-rn-links {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.35em;
-    }
-    \(releaseNotesPage) .mdp-rn-links a {
-        align-items: center;
-        border: 1px solid var(--grid);
-        border-radius: 999px;
-        color: var(--mdp-rn-muted);
-        display: inline-flex;
-        font-size: 0.846em;
-        font-variant-numeric: tabular-nums;
-        gap: 0.3em;
-        line-height: 1.4;
-        padding: 0.2em 0.65em 0.2em 0.5em;
-        text-decoration: none;
-        transition: color 0.15s, border-color 0.15s, background-color 0.15s;
-    }
-    \(releaseNotesPage) .mdp-rn-links a::before {
-        background: currentColor;
-        content: "";
-        height: 1em;
-        width: 1em;
-        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='4' cy='3.5' r='1.75'/%3E%3Ccircle cx='4' cy='12.5' r='1.75'/%3E%3Ccircle cx='12' cy='12.5' r='1.75'/%3E%3Cpath d='M4 5.25v5.5M12 10.75V6.5A2.5 2.5 0 0 0 9.5 4H7.5M9 2.5 7.5 4 9 5.5'/%3E%3C/svg%3E") center / contain no-repeat;
-    }
-    \(releaseNotesPage) .mdp-rn-links a[href*="/issues/"]::before {
-        -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5'%3E%3Ccircle cx='8' cy='8' r='6.25'/%3E%3Ccircle cx='8' cy='8' r='1.25' fill='black' stroke='none'/%3E%3C/svg%3E");
-    }
-    \(releaseNotesPage) .mdp-rn-links a[href*="/releases/"] { padding-inline-start: 0.65em; }
-    \(releaseNotesPage) .mdp-rn-links a[href*="/releases/"]::before { content: none; }
-    \(releaseNotesPage) .mdp-rn-links a:hover {
-        background: color-mix(in srgb, var(--link) 8%, transparent);
-        border-color: color-mix(in srgb, var(--link) 45%, transparent);
-        color: var(--link);
-        text-decoration: none;
-    }
-    /* The contributors line. */
-    \(releaseNotesPage) > ul + .md-source-blank-line + p {
-        color: var(--mdp-rn-muted);
-        margin-top: 2.4em;
-    }
-    """
-
-    static let tableControlsCSS = """
-    /* Shrink to the table so the Expand button sits at the table's edge, not the column's. */
-    .md-table-wrap { position: relative; margin-top: \(largeBlockSpacing)px; padding-top: 28px; width: fit-content; max-width: 100%; }
-    .md-table-wrap > table, .md-table-scroll > table { margin-top: 0; }
-    .md-table-actions { display: flex; justify-content: flex-end; height: 28px; }
-    .md-table-wrap > .md-table-actions { position: absolute; top: 0; inset-inline-end: 0; }
-    .md-table-expand {
-        appearance: none; border: 0; border-radius: 5px; padding: 3px 7px;
-        background: transparent; color: var(--secondary, var(--text));
-        font: inherit; font-size: 13px; cursor: pointer;
-    }
-    .md-table-expand:hover { background: var(--code-bg); color: var(--text); }
-    .md-table-expand:focus-visible { outline: none; }
-    th code, td code, .cm-md-table-cell .cm-md-inline-code { overflow-wrap: inherit; word-break: inherit; }
-    /* Column resize. A short divider between header cells shows where to
-       grab a column edge; the edge under the pointer is darker, and the last
-       edge has a divider only then. A border, not a 1px background, so
-       WebKit snaps it to whole pixels and it stays as sharp as the row lines
-       at every zoom. :where keeps these weaker than the table window's
-       sticky header. */
-    @media screen {
-        :where(.md-table-wrap, .md-table-scroll) > table > thead th { position: relative; }
-        :where(.md-table-wrap, .md-table-scroll) > table > thead th::after {
-            content: '';
-            position: absolute;
-            inset-inline-end: 0;
-            top: 25%;
-            bottom: 25%;
-            border-inline-end: 1px solid transparent;
-        }
-        :where(.md-table-wrap, .md-table-scroll) > table > thead th:not(:last-child)::after { border-color: var(--grid); }
-        :where(.md-table-wrap, .md-table-scroll) > table > thead th.mdp-column-edge-active::after { border-color: var(--secondary); }
-        .md-table-scroll {
-            max-width: 100%;
-            overflow-x: auto;
-            overflow-y: hidden;
-            overscroll-behavior-x: contain;
-        }
-        table.mdp-columns-resized { display: table; table-layout: fixed; max-width: none; }
-        table.mdp-columns-resized :is(th, td) { overflow-wrap: anywhere; }
-        /* The hover cursor sits on the one cell under the pointer: a class on
-           the root would restyle the whole page at each edge crossing. */
-        thead th.mdp-column-edge-active, html.mdp-column-resizing * { cursor: col-resize !important; }
-        html.mdp-column-resizing { -webkit-user-select: none; user-select: none; }
-    }
-    html.\(previewPrintClass) :is(.md-table-wrap, .md-table-scroll) > table > thead th::after { content: none; }
-    html.\(previewPrintClass) table.mdp-columns-resized {
-        display: block; table-layout: auto; max-width: 100%; width: auto !important;
-    }
-    html.\(previewPrintClass) colgroup[data-mdp-resize] { display: none; }
-    @media print {
-        table.mdp-columns-resized { width: auto !important; }
-        colgroup[data-mdp-resize] { display: none; }
-    }
-    html.\(previewPrintClass) .md-table-actions { display: none; }
-    html.\(previewPrintClass) .md-table-wrap { padding-top: 0; }
-    @media print {
-        .md-table-actions { display: none !important; }
-        .md-table-wrap { padding-top: 0; }
-    }
-    """
-
     /// One gutter rule per `data-mdp-digits` value the formatter can emit.
     private static let markerGutterRules = (3...EscapingHTMLFormatter.maximumMarkerDigits).map { digits in
         "ol[data-mdp-digits=\"\(digits)\"] { --mdp-list-indent: calc(2.1em + \(digits - 2)ch); }"
@@ -481,51 +236,11 @@ nonisolated extension MarkdownHTML {
     }
 
     * { box-sizing: border-box; }
-    mark.md-search-highlight {
-        background: #ffd84d;
-        color: #1d1d1f;
-        -webkit-box-decoration-break: clone;
-    }
-    mark.md-search-highlight-current {
-        background: #ffbf00;
-    }
     mark.md-highlight {
         background: rgba(255, 216, 77, 0.55);
         color: inherit;
         -webkit-box-decoration-break: clone;
         box-decoration-break: clone;
-    }
-    .md-search-burst {
-        position: absolute;
-        pointer-events: none;
-        background: rgba(255, 191, 0, 0.5);
-        border-radius: 6px;
-        box-shadow: 0 0 4px rgba(0, 0, 0, 0.12),
-                    0 2px 6px rgba(0, 0, 0, 0.15);
-        z-index: 9999;
-        transform-origin: center center;
-        will-change: transform;
-        animation: md-search-burst 250ms forwards;
-    }
-    /* Per-segment timing: accelerate into the peak (cubic-bezier ease-in),
-       then decelerate out of it (strong ease-out). High matching velocity
-       at the peak means the motion flows through without pausing — the
-       "stuck" feel of multi-stop ease-out keyframes. */
-    @keyframes md-search-burst {
-        0% {
-            transform: scale(1.0);
-            animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
-        }
-        50% {
-            transform: scale(1.32);
-            animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
-        }
-        100% {
-            transform: scale(1.0);
-        }
-    }
-    @media (prefers-reduced-motion: reduce) {
-        .md-search-burst { animation-duration: 1ms; }
     }
     html, body {
         margin: 0;
@@ -536,10 +251,8 @@ nonisolated extension MarkdownHTML {
        any custom ::-webkit-scrollbar style on <html>/<body> — including a
        later "restore" override — swaps the page's native macOS overlay
        scrollbar for WebKit's legacy one. Exclude code blocks as well so
-       horizontal overflow retains its native scrollbar, and any element
-       marked data-mdp-scroller (a page that scrolls in a box, such as the
-       share viewer's). */
-    :where(:not(html):not(body):not(pre):not([data-mdp-scroller]))::-webkit-scrollbar {
+       horizontal overflow retains its native scrollbar. */
+    :where(:not(html):not(body):not(pre))::-webkit-scrollbar {
         display: none;
         width: 0;
         height: 0;
@@ -968,18 +681,8 @@ nonisolated extension MarkdownHTML {
     .mermaid-hud-btn[data-mm-act="in"] { --mm-icon: \(diagramHUDIcon("<path d='M12 6v12M6 12h12'/>")); }
     .mermaid-hud-btn[data-mm-act="copy"] { --mm-icon: \(diagramHUDIcon(codeIconShapes["copy"] ?? "")); }
     .mermaid-hud-btn[data-mm-act="copy"].is-copied { --mm-icon: \(diagramHUDIcon(codeIconShapes["check"] ?? "")); }
-    .mermaid-hud-btn[data-mm-act="popup"] { --mm-icon: \(diagramHUDIcon("<path d='M14 4h6v6M10 20H4v-6M20 4l-6 6M4 20l6-6'/>")); }
     @media (prefers-reduced-motion: reduce) {
         .mermaid-hud { transition: none; }
-    }
-    /* The app on macOS 26 draws these as native glass on hover
-       (BlockGlassHUD). The HTML ones stay, unseen, for the keyboard: they
-       show while keyboard focus is in them, or on their diagram. */
-    :root[data-mdp-native-hud] .mermaid-figure:not(:focus-visible):not(:has(:focus-visible)) .mermaid-hud,
-    :root[data-mdp-native-hud] .mermaid-figure:not(:focus-visible):not(:has(:focus-visible)) .mermaid-hud-group,
-    :root[data-mdp-native-hud] .md-code-actions:not(:has(:focus-visible)) {
-        opacity: 0;
-        pointer-events: none;
     }
     /* A diagram that cannot be drawn shows the message and its source in
        flow, so the figure sizes to the text instead of the aspect ratio. */
@@ -1185,7 +888,7 @@ nonisolated extension MarkdownHTML {
        per line. keep-all keeps CJK runs whole; the renderer adds <wbr> after
        CJK punctuation in Markdown cells so long text still wraps by phrase.
        Latin text is unaffected. Raw HTML tables keep the default. */
-    :is(th, td)[data-table-row] { word-break: keep-all; }
+    table[data-source-line] :is(th, td) { word-break: keep-all; }
     th { font-weight: 600; }
     :is(th, td)[align="center"] { text-align: center; }
     :is(th, td)[align="right"] { text-align: right; }
@@ -1240,7 +943,7 @@ nonisolated extension MarkdownHTML {
        excludes these paper-only changes and preserves the read-only page.
        --------------------------------------------------------------------- */
     @media print {
-        :root:not(.\(previewPrintClass)) {
+        :root {
             color-scheme: light;
             --text: #1d1d1f;
             --secondary: #6e6e73;
@@ -1254,8 +957,8 @@ nonisolated extension MarkdownHTML {
         body {
             overflow: visible;
         }
-        :root:not(.\(previewPrintClass)),
-        :root:not(.\(previewPrintClass)) body {
+        :root,
+        body {
             background: #fff;
         }
         @page {
@@ -1264,70 +967,58 @@ nonisolated extension MarkdownHTML {
         body {
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
-        }
-        :root:not(.\(previewPrintClass)) body {
             font-size: \(defaultPrintPointSize)pt;
             padding: 0;
+            overflow-wrap: break-word;
         }
         /* The article fills the area inside the CSS page margins. */
-        :root:not(.\(previewPrintClass)) article.markdown-body {
+        article.markdown-body {
             max-width: none;
             margin: 0;
         }
 
         /* Interaction affordances are screen-only. */
         .md-code-action,
-        .md-search-burst,
         .mermaid-hud { display: none !important; }
-        mark.md-search-highlight,
-        mark.md-search-highlight-current {
-            background: transparent;
-            color: inherit;
-        }
 
         /* Splitting these across a page break loses the reading order. */
-        :root:not(.\(previewPrintClass)) pre,
-        :root:not(.\(previewPrintClass)) blockquote,
-        :root:not(.\(previewPrintClass)) table,
-        :root:not(.\(previewPrintClass)) figure,
-        :root:not(.\(previewPrintClass)) .md-frontmatter,
-        :root:not(.\(previewPrintClass)) .markdown-alert {
+        pre,
+        blockquote,
+        table,
+        figure,
+        .md-frontmatter,
+        .markdown-alert {
             break-inside: avoid;
         }
-        :root:not(.\(previewPrintClass)) tr,
-        :root:not(.\(previewPrintClass)) li { break-inside: avoid; }
-        :root:not(.\(previewPrintClass)) h1,
-        :root:not(.\(previewPrintClass)) h2,
-        :root:not(.\(previewPrintClass)) h3,
-        :root:not(.\(previewPrintClass)) h4,
-        :root:not(.\(previewPrintClass)) h5,
-        :root:not(.\(previewPrintClass)) h6 { break-after: avoid; }
-        :root:not(.\(previewPrintClass)) pre {
+        tr,
+        li { break-inside: avoid; }
+        h1,
+        h2,
+        h3,
+        h4,
+        h5,
+        h6 { break-after: avoid; }
+        pre {
             white-space: pre-wrap;
             word-wrap: break-word;
         }
         /* Inner scrollers can't scroll on paper — let them wrap instead of
            clipping their overflow. */
-        :root:not(.\(previewPrintClass)) .md-code-wrap,
-        :root:not(.\(previewPrintClass)) table,
-        :root:not(.\(previewPrintClass)) pre {
+        .md-code-wrap,
+        table,
+        pre {
             overflow: visible !important;
         }
-        :root:not(.\(previewPrintClass)) img,
-        :root:not(.\(previewPrintClass)) svg {
+        img,
+        svg {
             max-width: 100% !important;
             height: auto;
         }
-        /* Anything wider than the printable area makes WebKit shrink the whole
-           document to fit, which silently overrides the chosen point size — a
-           request for 18pt came out at ~15pt. Keep every block inside the
-           measure so the size stays honest. */
-        :root:not(.\(previewPrintClass)) body { overflow-wrap: break-word; }
-        :root:not(.\(previewPrintClass)) table { width: 100%; }
-        :root:not(.\(previewPrintClass)) th,
-        :root:not(.\(previewPrintClass)) td { overflow-wrap: anywhere; }
-        :root:not(.\(previewPrintClass)) pre,
-        :root:not(.\(previewPrintClass)) code { overflow-wrap: anywhere; }
+        table { width: 100%; }
+        th,
+        td { overflow-wrap: anywhere; }
+        pre,
+        code { overflow-wrap: anywhere; }
     }
 
     """

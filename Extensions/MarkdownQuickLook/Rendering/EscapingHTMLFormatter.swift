@@ -111,7 +111,6 @@ nonisolated enum MarkdownHighlightSource {
             protected: &protected,
             blockBoundaries: &blockBoundaries
         )
-        protectInlineCode(in: characters, protected: &protected)
         protectLinkDestinations(in: characters, protected: &protected)
         protectHTML(
             in: characters,
@@ -119,11 +118,41 @@ nonisolated enum MarkdownHighlightSource {
             blockBoundaries: &blockBoundaries
         )
 
+        var candidateDelimiters = 0
+        var scanIndex = 0
+        while scanIndex < characters.count {
+            if blockBoundaries[scanIndex] {
+                while scanIndex < characters.count, blockBoundaries[scanIndex] {
+                    scanIndex += 1
+                }
+                continue
+            }
+            guard characters[scanIndex] == "=", !protected[scanIndex] else {
+                scanIndex += 1
+                continue
+            }
+            let start = scanIndex
+            while scanIndex < characters.count, characters[scanIndex] == "=", !protected[scanIndex] {
+                scanIndex += 1
+            }
+            guard !isEscaped(characters, at: start) else { continue }
+            let length = scanIndex - start
+            if length >= 2 {
+                candidateDelimiters += length / 2
+                if candidateDelimiters >= 2 { break }
+            }
+        }
+        guard candidateDelimiters >= 2 else { return markdown }
+
+        let initialDocument = Document(parsing: markdown)
+        let initialOffsetMap = SourceOffsetMap(characters: characters)
+        protectInlineCode(in: initialDocument, offsetMap: initialOffsetMap, protected: &protected)
+
         // Delimiters must be paired within the parser's text containers. A
         // line-based scope splits soft-wrapped quote/list paragraphs, while
         // pairing globally can consume a both-sided delimiter from a later
         // block before AST validation gets a chance to reject it.
-        let sourceScopes = parsedTextScopes(in: characters)
+        let sourceScopes = parsedTextScopes(from: initialDocument, offsetMap: initialOffsetMap)
 
         var delimiters: [Delimiter] = []
         var index = 0
@@ -235,6 +264,11 @@ nonisolated enum MarkdownHighlightSource {
     private static func parsedTextScopes(in characters: [Character]) -> [ParsedTextScope] {
         let document = Document(parsing: String(characters))
         let offsetMap = SourceOffsetMap(characters: characters)
+        return parsedTextScopes(from: document, offsetMap: offsetMap)
+    }
+
+    private static func parsedTextScopes(from document: Document,
+                                         offsetMap: SourceOffsetMap) -> [ParsedTextScope] {
         var scopes: [ParsedTextScope] = []
         var nextScope = 0
         collectTextScopes(
@@ -355,17 +389,11 @@ nonisolated enum MarkdownHighlightSource {
         }
     }
 
-    private static func protectInlineCode(in characters: [Character],
+    private static func protectInlineCode(in document: Document,
+                                          offsetMap: SourceOffsetMap,
                                           protected: inout [Bool]) {
-        // Let the block/inline parser decide which backtick runs form a code
-        // span. A source-wide scan can incorrectly pair runs from separate
-        // paragraphs, while these ranges preserve valid multiline spans in a
-        // single paragraph.
-        guard characters.contains("`") else { return }
-        let document = Document(parsing: String(characters))
-        let offsetMap = SourceOffsetMap(characters: characters)
         protectInlineCode(
-            in: document,
+            in: document as Markup,
             offsetMap: offsetMap,
             protected: &protected
         )
@@ -702,275 +730,6 @@ nonisolated enum MarkdownHighlightSource {
     }
 }
 
-nonisolated enum TaskCheckboxSource {
-    private static let markerRegex: NSRegularExpression = {
-        // swiftlint:disable:next force_try
-        try! NSRegularExpression(
-            pattern: #"^(\s*(?:>\s*)*(?:[-+*]|\d+[.)])\s+\[)([ xX])(\])"#
-        )
-    }()
-
-    /// Returns a copy with the task marker on the 1-based source line set to
-    /// the requested state. The source line comes from swift-markdown's range,
-    /// so duplicate task labels and nested lists remain unambiguous.
-    static func settingChecked(_ checked: Bool,
-                               onLine sourceLine: Int,
-                               in markdown: String) -> String? {
-        guard sourceLine > 0 else { return nil }
-        var lines = markdown.components(separatedBy: "\n")
-        let index = sourceLine - 1
-        guard lines.indices.contains(index) else { return nil }
-
-        let line = lines[index]
-        let fullRange = NSRange(line.startIndex..<line.endIndex, in: line)
-        guard let match = markerRegex.firstMatch(in: line, range: fullRange),
-              let markerRange = Range(match.range(at: 2), in: line) else {
-            return nil
-        }
-        lines[index].replaceSubrange(markerRange, with: checked ? "x" : " ")
-        return lines.joined(separator: "\n")
-    }
-}
-
-nonisolated enum MarkdownTableEdit: Equatable {
-    case setCell(row: Int, column: Int, markdown: String)
-    case insertRowBefore(Int)
-    case insertRowAfter(Int)
-    case deleteRow(Int)
-    case insertColumnBefore(Int)
-    case insertColumnAfter(Int)
-    case deleteColumn(Int)
-}
-
-/// Applies visual table edits back to a source-mapped GFM table. The rendered
-/// preview supplies the table's exact source range, so similarly-shaped tables
-/// and duplicate cell values remain unambiguous.
-nonisolated enum MarkdownTableSource {
-    private enum Alignment {
-        case none, left, center, right
-    }
-
-    static func applying(_ edit: MarkdownTableEdit,
-                         fromLine startLine: Int,
-                         throughLine endLine: Int,
-                         in markdown: String) -> String? {
-        guard startLine > 0, endLine >= startLine else { return nil }
-        var sourceLines = markdown.components(separatedBy: "\n")
-        let startIndex = startLine - 1
-        let endIndex = endLine - 1
-        guard sourceLines.indices.contains(startIndex),
-              sourceLines.indices.contains(endIndex) else { return nil }
-
-        let tableLines = Array(sourceLines[startIndex...endIndex])
-        guard tableLines.count >= 2 else { return nil }
-        var rows = tableLines.map(splitRow)
-        guard rows.count >= 2,
-              !rows[0].isEmpty,
-              let alignments = parseAlignments(rows[1]) else { return nil }
-
-        // The delimiter row is structural rather than an editable data row.
-        rows.remove(at: 1)
-        var tableAlignments = alignments
-        let initialColumnCount = max(rows.map(\.count).max() ?? 0, tableAlignments.count)
-        guard initialColumnCount > 0 else { return nil }
-        normalizeRows(&rows, columnCount: initialColumnCount)
-        normalizeAlignments(&tableAlignments, columnCount: initialColumnCount)
-
-        switch edit {
-        case let .setCell(row, column, value):
-            guard rows.indices.contains(row), rows[row].indices.contains(column) else { return nil }
-            rows[row][column] = escapedCell(value)
-        case let .insertRowAfter(after):
-            guard after >= 0, after < rows.count else { return nil }
-            rows.insert(Array(repeating: "", count: tableAlignments.count), at: after + 1)
-        case let .insertRowBefore(before):
-            // A row cannot precede the Markdown header.
-            guard before > 0, before < rows.count else { return nil }
-            rows.insert(Array(repeating: "", count: tableAlignments.count), at: before)
-        case let .deleteRow(row):
-            // Header deletion would make the table invalid. Keep at least the
-            // header; a table with no body rows is still valid Markdown.
-            guard row > 0, rows.indices.contains(row) else { return nil }
-            rows.remove(at: row)
-        case let .insertColumnAfter(after):
-            guard after >= 0, after < tableAlignments.count else { return nil }
-            for index in rows.indices {
-                rows[index].insert("", at: after + 1)
-            }
-            tableAlignments.insert(.none, at: after + 1)
-        case let .insertColumnBefore(before):
-            guard before >= 0, before < tableAlignments.count else { return nil }
-            for index in rows.indices {
-                rows[index].insert("", at: before)
-            }
-            tableAlignments.insert(.none, at: before)
-        case let .deleteColumn(column):
-            guard tableAlignments.count > 1,
-                  column >= 0,
-                  column < tableAlignments.count else { return nil }
-            for index in rows.indices {
-                rows[index].remove(at: column)
-            }
-            tableAlignments.remove(at: column)
-        }
-
-        let replacement = serialize(rows: rows, alignments: tableAlignments)
-        sourceLines.replaceSubrange(startIndex...endIndex, with: replacement)
-        return sourceLines.joined(separator: "\n")
-    }
-
-    /// Returns the exact Markdown source for each rendered data cell. The
-    /// delimiter row is structural and is omitted so these coordinates match
-    /// the table row indices emitted into the preview DOM.
-    static func sourceRows(from tableLines: [String]) -> [[String]]? {
-        guard tableLines.count >= 2 else { return nil }
-        var rows = tableLines.map(splitRow)
-        guard !rows[0].isEmpty,
-              let alignments = parseAlignments(rows[1]) else { return nil }
-        rows.remove(at: 1)
-        let columnCount = max(rows.map(\.count).max() ?? 0, alignments.count)
-        guard columnCount > 0 else { return nil }
-        normalizeRows(&rows, columnCount: columnCount)
-        return rows
-    }
-
-    private static func splitRow(_ source: String) -> [String] {
-        var cells: [String] = []
-        var cell = ""
-        var backslashCount = 0
-        var codeFenceLength = 0
-        var index = source.startIndex
-
-        while index < source.endIndex {
-            let character = source[index]
-            if character == "`" && backslashCount.isMultiple(of: 2) {
-                var runEnd = source.index(after: index)
-                while runEnd < source.endIndex, source[runEnd] == "`" {
-                    runEnd = source.index(after: runEnd)
-                }
-                let runLength = source.distance(from: index, to: runEnd)
-                if codeFenceLength == 0 {
-                    codeFenceLength = runLength
-                } else if codeFenceLength == runLength {
-                    codeFenceLength = 0
-                }
-                cell.append(contentsOf: source[index..<runEnd])
-                index = runEnd
-                backslashCount = 0
-                continue
-            }
-            if character == "|", backslashCount.isMultiple(of: 2), codeFenceLength == 0 {
-                cells.append(cell.trimmingCharacters(in: .whitespaces))
-                cell = ""
-            } else {
-                cell.append(character)
-            }
-            if character == "\\" {
-                backslashCount += 1
-            } else {
-                backslashCount = 0
-            }
-            index = source.index(after: index)
-        }
-        cells.append(cell.trimmingCharacters(in: .whitespaces))
-
-        if source.trimmingCharacters(in: .whitespaces).hasPrefix("|"), cells.first?.isEmpty == true {
-            cells.removeFirst()
-        }
-        if source.trimmingCharacters(in: .whitespaces).hasSuffix("|"), cells.last?.isEmpty == true {
-            cells.removeLast()
-        }
-        return cells
-    }
-
-    private static func parseAlignments(_ cells: [String]) -> [Alignment]? {
-        guard !cells.isEmpty else { return nil }
-        var result: [Alignment] = []
-        for cell in cells {
-            let token = cell.trimmingCharacters(in: .whitespaces)
-            let left = token.hasPrefix(":")
-            let right = token.hasSuffix(":")
-            let hyphens = token.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
-            guard hyphens.count >= 3, hyphens.allSatisfy({ $0 == "-" }) else { return nil }
-            result.append(left && right ? .center : left ? .left : right ? .right : .none)
-        }
-        return result
-    }
-
-    private static func normalizeRows(_ rows: inout [[String]], columnCount: Int) {
-        for index in rows.indices {
-            if rows[index].count < columnCount {
-                rows[index].append(contentsOf: repeatElement("", count: columnCount - rows[index].count))
-            } else if rows[index].count > columnCount {
-                rows[index] = Array(rows[index].prefix(columnCount))
-            }
-        }
-    }
-
-    private static func normalizeAlignments(_ alignments: inout [Alignment], columnCount: Int) {
-        if alignments.count < columnCount {
-            alignments.append(contentsOf: repeatElement(.none, count: columnCount - alignments.count))
-        } else if alignments.count > columnCount {
-            alignments = Array(alignments.prefix(columnCount))
-        }
-    }
-
-    private static func escapedCell(_ source: String) -> String {
-        let flattened = source.replacingOccurrences(of: "\n", with: " ")
-        var result = ""
-        var backslashCount = 0
-        var codeFenceLength = 0
-        var index = flattened.startIndex
-        while index < flattened.endIndex {
-            let character = flattened[index]
-            if character == "`" && backslashCount.isMultiple(of: 2) {
-                var runEnd = flattened.index(after: index)
-                while runEnd < flattened.endIndex, flattened[runEnd] == "`" {
-                    runEnd = flattened.index(after: runEnd)
-                }
-                let runLength = flattened.distance(from: index, to: runEnd)
-                if codeFenceLength == 0 { codeFenceLength = runLength }
-                else if codeFenceLength == runLength { codeFenceLength = 0 }
-                result.append(contentsOf: flattened[index..<runEnd])
-                index = runEnd
-                backslashCount = 0
-                continue
-            }
-            if character == "|", backslashCount.isMultiple(of: 2), codeFenceLength == 0 {
-                result.append("\\")
-            }
-            result.append(character)
-            backslashCount = character == "\\" ? backslashCount + 1 : 0
-            index = flattened.index(after: index)
-        }
-        return result.trimmingCharacters(in: .whitespaces)
-    }
-
-    private static func serialize(rows: [[String]], alignments: [Alignment]) -> [String] {
-        let widths = alignments.indices.map { column in
-            max(3, rows.map { $0[column].count }.max() ?? 0)
-        }
-        func dataRow(_ cells: [String]) -> String {
-            "| " + cells.enumerated().map { index, cell in
-                cell + String(repeating: " ", count: max(0, widths[index] - cell.count))
-            }.joined(separator: " | ") + " |"
-        }
-        let delimiter = "| " + alignments.enumerated().map { index, alignment in
-            let width = widths[index]
-            switch alignment {
-            case .none: return String(repeating: "-", count: width)
-            case .left: return ":" + String(repeating: "-", count: max(3, width - 1))
-            case .right: return String(repeating: "-", count: max(3, width - 1)) + ":"
-            case .center: return ":" + String(repeating: "-", count: max(3, width - 2)) + ":"
-            }
-        }.joined(separator: " | ") + " |"
-
-        var result = [dataRow(rows[0]), delimiter]
-        result.append(contentsOf: rows.dropFirst().map(dataRow))
-        return result
-    }
-}
-
 // Mirrors swift-markdown's HTMLFormatter but HTML-escapes text, code, and
 // attribute values. Upstream HTMLFormatter emits unescaped content
 // (swift-markdown 0.7.x), so characters like `<`, `>`, and `&` either render
@@ -978,7 +737,6 @@ nonisolated enum MarkdownTableSource {
 nonisolated struct EscapingHTMLFormatter: MarkupWalker {
     private(set) var result = ""
 
-    let options: HTMLFormatterOptions
     let sourceLineOffset: Int
     /// Pre-render fenced code with `CodeHighlighter` so the page paints its
     /// syntax colors on the first frame. Off, the deferred in-page pass
@@ -990,6 +748,13 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
     private let detectsBareURLs: Bool
 
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    private static let rawHTMLTagExclusionRegex: NSRegularExpression = {
+        // swiftlint:disable:next force_try
+        try! NSRegularExpression(
+            pattern: #"^<(/?)(a|code|pre|script|style|textarea)(?:\s|>|$)"#,
+            options: [.caseInsensitive]
+        )
+    }()
     private var markdownLinkDepth = 0
     private var rawHTMLLinkExclusions: [String] = []
     private var inTableHead = false
@@ -998,9 +763,7 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
     /// elements so a phrase ending at a formatting boundary still breaks.
     private var tableCellPreviousScalar: Unicode.Scalar?
     private var tableColumnAlignments: [Table.ColumnAlignment?]?
-    private var tableSourceRows: [[String]]?
     private var currentTableColumn = 0
-    private var currentTableRow = 0
     private var listDepth = 0
     private var sourceListPrefixToStrip: String?
 
@@ -1014,14 +777,12 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
 
     private let strictLineBreaks: Bool
 
-    init(options: HTMLFormatterOptions = [],
-         sourceLineOffset: Int = 0,
+    init(sourceLineOffset: Int = 0,
          sourceMarkdown: String = "",
          parsedMarkdown: String = "",
          highlightsCode: Bool = true,
          strictLineBreaks: Bool = false) {
         self.strictLineBreaks = strictLineBreaks
-        self.options = options
         self.sourceLineOffset = sourceLineOffset
         self.highlightsCode = highlightsCode
         // Escapes/entities can decode into a URL even without a literal scheme.
@@ -1031,7 +792,6 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
     }
 
     static func format(_ markdown: String,
-                       options: HTMLFormatterOptions = [],
                        sourceLineOffset: Int = 0,
                        sourceMarkdown: String? = nil,
                        highlightsCode: Bool = true,
@@ -1039,7 +799,6 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
         let preparedMarkdown = MarkdownHighlightSource.preparing(markdown)
         let document = Document(parsing: preparedMarkdown)
         var walker = EscapingHTMLFormatter(
-            options: options,
             sourceLineOffset: sourceLineOffset,
             sourceMarkdown: sourceMarkdown ?? markdown,
             parsedMarkdown: preparedMarkdown,
@@ -1121,18 +880,9 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
         if renderAlertIfPresent(blockQuote) {
             return
         }
-        if options.contains(.parseAsides),
-           let aside = Aside(blockQuote, tagRequirement: .requireSingleWordTag) {
-            result += "<aside data-kind=\"\(escapeAttribute(aside.kind.rawValue))\">\n"
-            for child in aside.content {
-                visit(child)
-            }
-            result += "</aside>\n"
-        } else {
-            result += "<blockquote\(sourceLineAttribute(blockQuote))>\n"
-            descendInto(blockQuote)
-            result += "</blockquote>\n"
-        }
+        result += "<blockquote\(sourceLineAttribute(blockQuote))>\n"
+        descendInto(blockQuote)
+        result += "</blockquote>\n"
     }
 
     // GitHub alerts and Obsidian callouts: `> [!NOTE]`, `> [!tip] Title`,
@@ -1339,7 +1089,7 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
             let detectedAttr = detectedLanguage == nil
                 ? ""
                 : " data-md-detected-language=\"true\""
-            languageAttr = " class=\"language-\(escapeAttribute(language))\"\(detectedAttr)"
+            languageAttr = " class=\"language-\(MarkdownHTML.htmlEscape(language))\"\(detectedAttr)"
         } else {
             languageAttr = ""
         }
@@ -1362,7 +1112,7 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
         } ?? ""
         let isFenced = opening.hasPrefix("```") || opening.hasPrefix("~~~")
         let labelAttribute = isFenced && language != "mermaid"
-            ? " data-code-language=\"\(escapeAttribute(label))\"" : ""
+            ? " data-code-language=\"\(MarkdownHTML.htmlEscape(label))\"" : ""
         result += "<pre\(sourceLineAttribute(codeBlock))\(labelAttribute)><code\(languageAttr)>\(body)</code></pre>\n"
     }
 
@@ -1595,28 +1345,9 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
     mutating func visitTable(_ table: Table) {
         result += "<table\(sourceLineAttribute(table))>\n"
         tableColumnAlignments = table.columnAlignments
-        tableSourceRows = sourceRows(for: table)
-        currentTableRow = 0
         descendInto(table)
         tableColumnAlignments = nil
-        tableSourceRows = nil
         result += "</table>\n"
-    }
-
-    private func sourceRows(for table: Table) -> [[String]]? {
-        guard let range = table.range else { return nil }
-        let startIndex = range.lowerBound.line - 1
-        let inclusiveEndLine = range.upperBound.column == 1
-            && range.upperBound.line > range.lowerBound.line
-            ? range.upperBound.line - 1
-            : range.upperBound.line
-        let endIndex = inclusiveEndLine - 1
-        guard sourceLines.indices.contains(startIndex),
-              sourceLines.indices.contains(endIndex),
-              startIndex <= endIndex else { return nil }
-        return MarkdownTableSource.sourceRows(
-            from: Array(sourceLines[startIndex...endIndex])
-        )
     }
 
     mutating func visitTableHead(_ tableHead: Table.Head) {
@@ -1625,7 +1356,6 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
         currentTableColumn = 0
         descendInto(tableHead)
         inTableHead = false
-        currentTableRow = 1
         result += "</tr>\n</thead>\n"
     }
 
@@ -1642,7 +1372,6 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
         currentTableColumn = 0
         descendInto(tableRow)
         result += "</tr>\n"
-        currentTableRow += 1
     }
 
     mutating func visitTableCell(_ tableCell: Table.Cell) {
@@ -1651,14 +1380,7 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
         guard tableCell.colspan > 0, tableCell.rowspan > 0 else { return }
 
         let element = inTableHead ? "th" : "td"
-        result += "<\(element) data-table-row=\"\(currentTableRow)\" data-table-column=\"\(currentTableColumn)\""
-
-        if let rows = tableSourceRows,
-           rows.indices.contains(currentTableRow),
-           rows[currentTableRow].indices.contains(currentTableColumn) {
-            let source = rows[currentTableRow][currentTableColumn]
-            result += " data-table-markdown=\"\(escapeAttribute(source))\""
-        }
+        result += "<\(element)"
 
         if let alignment = alignments[currentTableColumn] {
             result += " align=\"\(alignment)\""
@@ -1703,11 +1425,11 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
         tableCellPreviousScalar = nil
         result += "<img"
         if let source = image.source, !source.isEmpty {
-            result += " src=\"\(escapeAttribute(source))\""
+            result += " src=\"\(MarkdownHTML.htmlEscape(source))\""
         }
-        result += " alt=\"\(escapeAttribute(image.plainText))\""
+        result += " alt=\"\(MarkdownHTML.htmlEscape(image.plainText))\""
         if let title = image.title, !title.isEmpty {
-            result += " title=\"\(escapeAttribute(title))\""
+            result += " title=\"\(MarkdownHTML.htmlEscape(title))\""
         }
         result += " />"
     }
@@ -1719,16 +1441,23 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
             result += inlineHTML.rawHTML
             return
         }
-        let tag = inlineHTML.rawHTML.lowercased()
-        for name in ["a", "code", "pre", "script", "style", "textarea"] {
-            if tag.range(of: "^<" + name + "(?:\\s|>)", options: .regularExpression) != nil {
+        let rawHTML = inlineHTML.rawHTML
+        let nsRaw = rawHTML as NSString
+        if let match = Self.rawHTMLTagExclusionRegex.firstMatch(
+            in: rawHTML,
+            range: NSRange(location: 0, length: nsRaw.length)
+        ) {
+            let isClosing = match.range(at: 1).length > 0
+            let name = nsRaw.substring(with: match.range(at: 2)).lowercased()
+            if isClosing {
+                if let index = rawHTMLLinkExclusions.lastIndex(of: name) {
+                    rawHTMLLinkExclusions.removeSubrange(index...)
+                }
+            } else {
                 rawHTMLLinkExclusions.append(name)
-            } else if tag.range(of: "^</" + name + "\\s*>", options: .regularExpression) != nil,
-                      let index = rawHTMLLinkExclusions.lastIndex(of: name) {
-                rawHTMLLinkExclusions.removeSubrange(index...)
             }
         }
-        result += inlineHTML.rawHTML
+        result += rawHTML
     }
 
     mutating func visitLineBreak(_ lineBreak: LineBreak) {
@@ -1743,7 +1472,7 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
     mutating func visitLink(_ link: Link) {
         result += "<a"
         if let destination = link.destination {
-            result += " href=\"\(escapeAttribute(destination))\""
+            result += " href=\"\(MarkdownHTML.htmlEscape(destination))\""
         }
         result += ">"
         markdownLinkDepth += 1
@@ -1802,7 +1531,7 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
                   string[range].lowercased().hasPrefix("http://")
                     || string[range].lowercased().hasPrefix("https://") else { continue }
             html += escapeTextWithHighlights(String(string[cursor..<range.lowerBound]))
-            html += "<a href=\"\(escapeAttribute(url.absoluteString))\">\(escapeText(String(string[range])))</a>"
+            html += "<a href=\"\(MarkdownHTML.htmlEscape(url.absoluteString))\">\(escapeText(String(string[range])))</a>"
             cursor = range.upperBound
         }
         html += escapeTextWithHighlights(String(string[cursor...]))
@@ -1823,23 +1552,7 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
     }
 
     mutating func visitInlineAttributes(_ attributes: InlineAttributes) {
-        result += "<span data-attributes=\"\(escapeAttribute(attributes.attributes))\""
-
-        if options.contains(.parseInlineAttributeClass) {
-            let wrappedAttributes = "{\(attributes.attributes)}"
-            if let attributesData = wrappedAttributes.data(using: .utf8) {
-                struct ParsedAttributes: Decodable {
-                    var `class`: String
-                }
-                let decoder = JSONDecoder()
-                decoder.allowsJSON5 = true
-                if let parsed = try? decoder.decode(ParsedAttributes.self, from: attributesData) {
-                    result += " class=\"\(escapeAttribute(parsed.class))\""
-                }
-            }
-        }
-
-        result += ">"
+        result += "<span data-attributes=\"\(MarkdownHTML.htmlEscape(attributes.attributes))\">"
         descendInto(attributes)
         result += "</span>"
     }
@@ -1949,19 +1662,4 @@ private nonisolated func escapeTextPreservingInlineTabs(_ string: String) -> Str
         .split(separator: "\t", omittingEmptySubsequences: false)
         .map { escapeText(String($0)) }
         .joined(separator: "<span class=\"md-inline-tab\" aria-hidden=\"true\">&#9;</span>")
-}
-
-private nonisolated func escapeAttribute(_ string: String) -> String {
-    var out = ""
-    out.reserveCapacity(string.count)
-    for ch in string {
-        switch ch {
-        case "&": out += "&amp;"
-        case "<": out += "&lt;"
-        case ">": out += "&gt;"
-        case "\"": out += "&quot;"
-        default: out.append(ch)
-        }
-    }
-    return out
 }

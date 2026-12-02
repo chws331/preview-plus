@@ -34,7 +34,6 @@ struct SettingsBoxDescription: View {
 enum SettingsIconRole {
     case system
     case feature
-    case appearance
 
     func baseColor(for colorScheme: ColorScheme) -> Color {
         switch self {
@@ -42,10 +41,6 @@ enum SettingsIconRole {
             return Color(nsColor: .systemGray)
         case .feature:
             return Color(nsColor: .systemBlue)
-        case .appearance:
-            return colorScheme == .dark
-                ? Color(red: 0.29, green: 0.29, blue: 0.31)
-                : Color(red: 0.21, green: 0.21, blue: 0.23)
         }
     }
 }
@@ -94,8 +89,6 @@ struct SettingsIconBadge: View {
                 return OpticalMetrics(extentFactor: 0.69, offsetXFactor: 0.045, offsetYFactor: 0, weight: .medium)
             case "gearshape.fill":
                 return OpticalMetrics(extentFactor: 0.66, offsetXFactor: 0.015, offsetYFactor: 0, weight: .medium)
-            case "paintpalette.fill":
-                return OpticalMetrics(extentFactor: 0.68, offsetXFactor: 0.015, offsetYFactor: 0.005, weight: .medium)
             case "folder.fill":
                 return OpticalMetrics(extentFactor: 0.68, offsetXFactor: 0.015, offsetYFactor: -0.020, weight: .medium)
             case "doc.richtext.fill":
@@ -225,6 +218,35 @@ struct AppearanceOptionView: View {
             .background(pageBackground)
             .clipShape(.rect(cornerRadius: 4))
             .padding(6)
+        }
+    }
+}
+
+struct SettingsSliderRow: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var step: Double? = nil
+    var display: (Double) -> String = { "\(Int($0.rounded()))%" }
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 10) {
+                Group {
+                    if let step {
+                        Slider(value: $value, in: range, step: step)
+                    } else {
+                        Slider(value: $value, in: range)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 180)
+
+                Text(display(value))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 48, alignment: .trailing)
+            }
         }
     }
 }

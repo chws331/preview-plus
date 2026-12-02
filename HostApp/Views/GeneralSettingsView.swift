@@ -2,6 +2,8 @@
 //  GeneralSettingsView.swift
 //  PreviewPlus
 //
+//  General settings including Appearance Mode, limits, and reset.
+//
 
 import PreviewCore
 import SwiftUI
@@ -10,24 +12,50 @@ struct GeneralSettingsView: View {
     @Bindable private var model = SettingsModel.shared
     @State private var showResetConfirmation = false
 
-    private static let binaryByteFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        return formatter
-    }()
-
     private var appVersionText: String {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.1"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
         return "Preview Plus \(short) (\(build))"
     }
 
+    private var textByteOptions: [Int] {
+        var presets = PreviewLimitsSetting.textBytePresets
+        if !presets.contains(model.limits.maxTextPreviewBytes) {
+            presets.append(model.limits.maxTextPreviewBytes)
+            presets.sort()
+        }
+        return presets
+    }
+
     var body: some View {
+        let resetDescription = L("This restores all Quick Look settings and approved link schemes to their defaults.")
+
         Form {
+            Section {
+                LabeledContent(L("Appearance")) {
+                    HStack(spacing: 14) {
+                        ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                            Button {
+                                model.appearance = mode
+                            } label: {
+                                AppearanceOptionView(
+                                    title: mode.settingsTitle,
+                                    mode: mode,
+                                    isSelected: model.appearance == mode
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(model.appearance == mode ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
             Section {
                 LabeledContent {
                     Picker(L("Max File Preview Size"), selection: $model.limits.maxTextPreviewBytes) {
-                        ForEach(PreviewLimitsSetting.textBytePresets, id: \.self) { bytes in
+                        ForEach(textByteOptions, id: \.self) { bytes in
                             Text(formattedBytes(bytes)).tag(bytes)
                         }
                     }
@@ -39,13 +67,13 @@ struct GeneralSettingsView: View {
             }
 
             Section(L("Row Limits")) {
-                let dataRowsTitle = String(format: L("TSV / JSONL Max Rows: %d"), model.limits.maxDataTableRows)
+                let dataRowsTitle = String.localizedStringWithFormat(L("Delimited / JSONL Max Rows: %d"), model.limits.maxDataTableRows)
                 LabeledContent(dataRowsTitle) {
                     Stepper(dataRowsTitle, value: $model.limits.maxDataTableRows, in: 100...10_000, step: 100)
                         .labelsHidden()
                 }
 
-                let sqliteRowsTitle = String(format: L("SQLite Max Rows per Table: %d"), model.limits.maxSQLitePreviewRows)
+                let sqliteRowsTitle = String.localizedStringWithFormat(L("SQLite Max Rows per Table: %d"), model.limits.maxSQLitePreviewRows)
                 LabeledContent(sqliteRowsTitle) {
                     Stepper(sqliteRowsTitle, value: $model.limits.maxSQLitePreviewRows, in: 50...5_000, step: 50)
                         .labelsHidden()
@@ -67,11 +95,11 @@ struct GeneralSettingsView: View {
                         }
                         Button(L("Cancel"), role: .cancel) {}
                     } message: {
-                        Text(L("This restores all Quick Look settings, theme customizations, and approved link schemes to their defaults."))
+                        Text(resetDescription)
                     }
                 } label: {
                     Text(L("Reset All Preferences"))
-                    Text(L("This restores all Quick Look settings, theme customizations, and approved link schemes to their defaults."))
+                    Text(resetDescription)
                 }
             }
 
@@ -92,6 +120,6 @@ struct GeneralSettingsView: View {
     }
 
     private func formattedBytes(_ bytes: Int) -> String {
-        Self.binaryByteFormatter.string(fromByteCount: Int64(bytes))
+        PreviewFormatting.binaryByteFormatter.string(fromByteCount: Int64(bytes))
     }
 }

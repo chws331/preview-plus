@@ -31,7 +31,23 @@ public enum AppearanceMode: String, CaseIterable, Codable, Sendable {
     }
 
     public static func write(_ mode: Self, to defaults: UserDefaults?) {
-        defaults?.set(mode.rawValue, forKey: defaultsKey)
+        guard let defaults else { return }
+        if mode == defaultMode {
+            defaults.removeObject(forKey: defaultsKey)
+        } else {
+            defaults.set(mode.rawValue, forKey: defaultsKey)
+        }
+    }
+
+    public var explicitColorScheme: PreviewColorScheme? {
+        switch self {
+        case .automatic:
+            return nil
+        case .light:
+            return .light
+        case .dark:
+            return .dark
+        }
     }
 
     public func resolvedColorScheme(systemIsDark: Bool) -> PreviewColorScheme {

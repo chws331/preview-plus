@@ -4,10 +4,11 @@ import PreviewCore
 import UniformTypeIdentifiers
 
 enum InlineLocalAssets {
+    typealias FileReader = (URL) throws -> Data
 
     /// Reads at most `perImageByteCap` bytes from a regular local file, avoiding
     /// unbounded memory allocations on huge files or special device/FIFO paths.
-    static func boundedFileReader(perImageByteCap: Int = 4 * 1024 * 1024) -> (URL) throws -> Data {
+    static func boundedFileReader(perImageByteCap: Int = 4 * 1024 * 1024) -> FileReader {
         { url in
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
             guard values.isRegularFile == true else {
@@ -24,37 +25,21 @@ enum InlineLocalAssets {
         }
     }
 
-    struct Attachment: Equatable {
-        let data: Data
-        /// Lowercased file extension of the source (e.g. `"png"`). Empty if
-        /// the source URL had none. Lets the caller derive a UTType.
-        let pathExtension: String
-    }
-
-    struct Result {
-        let html: String
-        let attachments: [String: Attachment]
-    }
-
-    static func rewriteRelativeImages(
-        html: String,
+    static func inliningRelativeImages(
+        in html: String,
         baseDirectory: URL,
-        reader: (URL) throws -> Data,
+        reader: FileReader = boundedFileReader(),
         perImageByteCap: Int = 4 * 1024 * 1024,
         cumulativeByteCap: Int = 8 * 1024 * 1024
-    ) -> Result {
+    ) -> String {
         let nsHtml = html as NSString
         let matches = imgSrcRegex.matches(
             in: html,
             range: NSRange(location: 0, length: nsHtml.length)
         )
-        guard !matches.isEmpty else {
-            return Result(html: html, attachments: [:])
-        }
+        guard !matches.isEmpty else { return html }
 
-        let base = baseDirectory.standardizedFileURL
-        var attachments: [String: Attachment] = [:]
-        var srcToCID: [String: String] = [:]
+        var dataURLCache: [String: String] = [:]
         var cumulativeBytes = 0
         var output = ""
         output.reserveCapacity(html.count)
@@ -70,68 +55,25 @@ enum InlineLocalAssets {
             let src = nsHtml.substring(with: match.range(at: 3))
             let suffix = nsHtml.substring(with: match.range(at: 4))
 
-            let replacement: String
-            if let existingCID = srcToCID[src] {
-                replacement = "\(prefix)cid:\(existingCID)\(suffix)"
+            if let cachedDataURL = dataURLCache[src] {
+                output += "\(prefix)\(cachedDataURL)\(suffix)"
             } else if let resolved = resolveRelative(src: src, baseDirectory: baseDirectory),
+                      isImageFile(resolved),
                       let data = try? reader(resolved),
                       data.count <= perImageByteCap,
                       cumulativeBytes + data.count <= cumulativeByteCap,
-                      isDescendantOrSame(resolved, of: base) || isImageData(data, url: resolved) {
-                let cid = "md-asset-\(attachments.count)"
-                attachments[cid] = Attachment(
-                    data: data,
-                    pathExtension: resolved.pathExtension.lowercased()
-                )
-                srcToCID[src] = cid
-                cumulativeBytes += data.count
-                replacement = "\(prefix)cid:\(cid)\(suffix)"
-            } else {
-                replacement = nsHtml.substring(with: match.range)
-            }
-
-            output += replacement
-            cursor = match.range.location + match.range.length
-        }
-        output += nsHtml.substring(from: cursor)
-
-        return Result(html: output, attachments: attachments)
-    }
-
-    static func dataURLHTML(from result: Result) -> String {
-        let nsHtml = result.html as NSString
-        let matches = imgSrcRegex.matches(
-            in: result.html,
-            range: NSRange(location: 0, length: nsHtml.length)
-        )
-        guard !matches.isEmpty else { return result.html }
-
-        var output = ""
-        output.reserveCapacity(result.html.count)
-        var cursor = 0
-        var dataURLCache: [String: String] = [:]
-
-        for match in matches {
-            output += nsHtml.substring(with: NSRange(
-                location: cursor,
-                length: match.range.location - cursor
-            ))
-
-            let src = nsHtml.substring(with: match.range(at: 3))
-            let contentID = src.hasPrefix("cid:") ? String(src.dropFirst(4)) : ""
-            if let attachment = result.attachments[contentID] {
-                let prefix = nsHtml.substring(with: match.range(at: 1))
-                let suffix = nsHtml.substring(with: match.range(at: 4))
-                let dataURL: String
-                if let cached = dataURLCache[contentID] {
-                    dataURL = cached
+                      isImageData(data, url: resolved) {
+                let pathExtension = resolved.pathExtension.lowercased()
+                let mimeType: String
+                if UTType(filenameExtension: pathExtension)?.conforms(to: .svg) == true {
+                    mimeType = "image/svg+xml"
                 } else {
-                    let mimeType = UTType(filenameExtension: attachment.pathExtension)?.preferredMIMEType
+                    mimeType = UTType(filenameExtension: pathExtension)?.preferredMIMEType
                         ?? "application/octet-stream"
-                    let computed = "data:\(mimeType);base64,\(attachment.data.base64EncodedString())"
-                    dataURLCache[contentID] = computed
-                    dataURL = computed
                 }
+                let dataURL = "data:\(mimeType);base64,\(data.base64EncodedString())"
+                dataURLCache[src] = dataURL
+                cumulativeBytes += data.count
                 output += "\(prefix)\(dataURL)\(suffix)"
             } else {
                 output += nsHtml.substring(with: match.range)
@@ -158,32 +100,32 @@ enum InlineLocalAssets {
 
     /// Returns nil for srcs that should not be rewritten (URLs with a
     /// scheme, fragment refs, protocol-relative `//host` refs, empty values).
-    ///
-    /// Like the app's `md-asset` scheme, `../` paths and absolute filesystem
-    /// paths resolve (#488). Files outside the document folder must have an
-    /// image type, so a previewed file can't pull arbitrary files into the page.
     private static func resolveRelative(src attribute: String, baseDirectory: URL) -> URL? {
-        // The renderer escapes `&` in attributes (`a&b.png` → `a&amp;b.png`).
-        // WebKit would read the unescaped value, so resolve that one.
-        let src = decodingCharacterReferences(attribute)
+        let rawSrc = decodingCharacterReferences(attribute)
+        let src = stripQueryAndFragment(rawSrc)
         guard !src.isEmpty else { return nil }
-        if src.hasPrefix("#") || src.hasPrefix("//") { return nil }
+        if src.hasPrefix("//") { return nil }
         if hasURLScheme(src) { return nil }
         let isAbsolute = src.hasPrefix("/")
 
-        // CommonMark renderers percent-encode spaces in image targets;
-        // FileManager wants real paths.
         let decoded = src.removingPercentEncoding ?? src
         guard !decoded.isEmpty else { return nil }
-        if decoded.hasPrefix("#") || decoded.hasPrefix("//") { return nil }
-        // Decoding must not turn a relative src into an absolute one.
+        if decoded.hasPrefix("//") { return nil }
         if decoded.hasPrefix("/") != isAbsolute { return nil }
         if hasURLScheme(decoded) { return nil }
 
-        let base = baseDirectory.standardizedFileURL
-        let candidate = URL(fileURLWithPath: decoded, relativeTo: base).standardizedFileURL
-        guard isDescendantOrSame(candidate, of: base) || isImageFile(candidate) else { return nil }
+        let base = baseDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let candidate = URL(fileURLWithPath: decoded, relativeTo: base)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
         return candidate
+    }
+
+    private static func stripQueryAndFragment(_ value: String) -> String {
+        guard let cut = value.firstIndex(where: { $0 == "?" || $0 == "#" }) else {
+            return value
+        }
+        return String(value[..<cut])
     }
 
     /// Decodes the character references an attribute value can carry:
@@ -242,9 +184,6 @@ enum InlineLocalAssets {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false
     }
 
-    /// The name check alone trusts the filename: `x.png` can be a symlink to,
-    /// or a rename of, any readable file. Outside the document folder the
-    /// bytes must decode as an image too.
     private static func isImageData(_ data: Data, url: URL) -> Bool {
         if UTType(filenameExtension: url.pathExtension)?.conforms(to: .svg) == true {
             return SVGRootCheck.hasSVGRoot(data)
@@ -254,9 +193,6 @@ enum InlineLocalAssets {
     }
 
     private static func hasURLScheme(_ value: String) -> Bool {
-        // Reject anything that looks like `scheme:` where scheme is
-        // `[a-z][a-z0-9+.-]*` (RFC 3986). Stops short of `:` so paths like
-        // `images/foo:bar.png` are still treated as relative.
         guard let colon = value.firstIndex(of: ":") else { return false }
         let scheme = value[..<colon]
         guard let first = scheme.first, first.isLetter else { return false }
@@ -265,10 +201,11 @@ enum InlineLocalAssets {
         }
     }
 
-    private static func isDescendantOrSame(_ candidate: URL, of baseDirectory: URL) -> Bool {
+    static func isDescendantOrSame(_ candidate: URL, of baseDirectory: URL) -> Bool {
         let candidatePath = candidate.resolvingSymlinksInPath().standardizedFileURL.path
         let basePath = baseDirectory.resolvingSymlinksInPath().standardizedFileURL.path
-        return candidatePath == basePath || candidatePath.hasPrefix(basePath + "/")
+        let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
+        return candidatePath == basePath || candidatePath.hasPrefix(prefix)
     }
 }
 

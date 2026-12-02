@@ -83,7 +83,9 @@ final class LineNumberRulerView: NSRulerView {
 
     func updateThickness(forLineCount lineCount: Int) {
         let digits = max(2, String(lineCount).count)
-        let needed = ceil(CGFloat(digits) * 8.0 + 18.0)
+        let sample = String(repeating: "9", count: digits) as NSString
+        let digitWidth = sample.size(withAttributes: [.font: lineNumberFont]).width
+        let needed = ceil(digitWidth + 18.0)
         if abs(ruleThickness - needed) > 1 {
             ruleThickness = needed
         }

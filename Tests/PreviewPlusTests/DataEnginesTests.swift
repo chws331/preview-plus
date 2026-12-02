@@ -38,9 +38,18 @@ struct DataEnginesTests {
         #expect(bomRoot.children.first?.key == "bom")
         #expect(bomRoot.rawCopyString.contains("\"bom\""))
 
-        let jsonlRoot = try StructuredDataNode.parseJSONLines(text: "{\"a\":1}\n{\"a\":2}\n")
+        let (jsonlRoot, isTruncated) = try StructuredDataNode.parseJSONLines(text: "{\"a\":1}\n{\"a\":2}\n")
+        #expect(!isTruncated)
         #expect(jsonlRoot.kind == .array)
         #expect(jsonlRoot.childCount == 2)
+
+        let json5Root = try StructuredDataNode.parseJSON(data: Data("{ /* note */ trailing: 'ok', }".utf8))
+        #expect(json5Root.kind == .object)
+        #expect(json5Root.children.first?.rawCopyString == "ok")
+
+        let utf16JSON = Data([0xFF, 0xFE]) + "{ \"k\": 1 }".data(using: .utf16LittleEndian)!
+        let utf16Root = try StructuredDataNode.parseJSON(data: utf16JSON)
+        #expect(utf16Root.children.first?.key == "k")
 
         let plistDict: [String: Any] = ["Title": "Preview Plus", "Build": 1]
         let plistData = try PropertyListSerialization.data(fromPropertyList: plistDict, format: .binary, options: 0)
@@ -59,6 +68,8 @@ struct DataEnginesTests {
 
         let tsv = "a\tb\n1\t2\n3\t4\n5\t6\n"
         let limited = CSVParser.parse(text: tsv, delimiter: "\t", firstRowIsHeader: true, maxRows: 2)
+        #expect(limited.rowsTruncated)
+        #expect(!limited.columnsTruncated)
         #expect(limited.isTruncated)
         #expect(limited.rows.count == 2)
 
@@ -68,7 +79,30 @@ struct DataEnginesTests {
 
         let wide = CSVParser.parse(text: "c1\tc2\tc3\tc4\n1\t2\t3\t4\n", delimiter: "\t", firstRowIsHeader: true, maxRows: 10, maxColumns: 2)
         #expect(wide.columnCount == 2)
+        #expect(wide.columnsTruncated)
+        #expect(!wide.rowsTruncated)
         #expect(wide.isTruncated)
+
+        let trailingEmptyQuoted = CSVParser.parse(text: "a,b\n\"\",\"\"", delimiter: ",", firstRowIsHeader: true, maxRows: 10)
+        #expect(trailingEmptyQuoted.rows.count == 1)
+        #expect(trailingEmptyQuoted.rows[0] == ["", ""])
+
+        #expect(CSVParser.detectDelimiter(in: "id|name|score\n1|Alice|10\n") == "|")
+        #expect(CSVParser.detectDelimiter(in: "id;name;score\n1;\"a|b\";10\n") == ";")
+    }
+
+    @Test("Extracts embedded XML plist from provisioning profile data")
+    func provisioningProfileParsing() throws {
+        let plistDict: [String: Any] = ["AppIDName": "Preview Plus", "TeamName": "Preview Team"]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plistDict, format: .xml, options: 0)
+        var cmsWrapped = Data([0x30, 0x82, 0x01, 0x00, 0x06, 0x09])
+        cmsWrapped.append(plistData)
+        cmsWrapped.append(Data([0x31, 0x82, 0x00, 0x20]))
+
+        let root = try StructuredDataNode.parseProvisioningProfile(data: cmsWrapped)
+        #expect(root.kind == .object)
+        #expect(root.children.first { $0.key == "AppIDName" }?.rawCopyString == "Preview Plus")
+        #expect(root.children.first { $0.key == "TeamName" }?.rawCopyString == "Preview Team")
     }
 
     @Test("SQLiteReader opens database read-only, bounds large text, and reads cell types")
@@ -81,7 +115,8 @@ struct DataEnginesTests {
         let dbURL = tempDir.appendingPathComponent("sample.sqlite")
         try createSampleSQLiteDatabase(at: dbURL)
 
-        let (tables, initialQuery) = try SQLiteReader.inspectDatabase(at: dbURL, maxRows: 1)
+        let (tables, initialQuery, initialError) = try SQLiteReader.inspectDatabase(at: dbURL, maxRows: 1)
+        #expect(initialError == nil)
         #expect(tables.count == 1)
         #expect(tables[0].name == "items")
         #expect(tables[0].rowCount == 2)

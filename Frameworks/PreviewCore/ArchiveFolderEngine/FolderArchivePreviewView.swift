@@ -71,17 +71,13 @@ public final class FolderArchivePreviewView: NSView {
     private var loadTask: Task<Void, Never>?
     private var folderSizingTask: Task<Void, Never>?
     private var dimensionTask: Task<Void, Never>?
+    private var loadingChildNodeIDs: Set<ObjectIdentifier> = []
+    private var folderLoadGeneration = 0
 
     private lazy var dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
-        return formatter
-    }()
-
-    private lazy var byteFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
         return formatter
     }()
 
@@ -108,10 +104,19 @@ public final class FolderArchivePreviewView: NSView {
 
     public func resetForNewItem() {
         cancelRunningWork()
+        folderLoadGeneration += 1
+        loadingChildNodeIDs.removeAll()
+        mode = .none
+        archiveFileSize = 0
+        summaryLabel.stringValue = ""
+        lockBadgeView.isHidden = true
+        statusContainer.isHidden = true
+        scrollView.isHidden = false
         outlineView.hasUserClickedInside = false
         rootNodes = []
         cachedRawArchiveEntries = []
         archiveSummary = nil
+        thumbnailLoader.clearCache()
         outlineView.reloadData()
     }
 
@@ -157,7 +162,7 @@ public final class FolderArchivePreviewView: NSView {
             badgeText: format.badgeTitle,
             isEncrypted: false
         )
-        summaryLabel.stringValue = diskSize > 0 ? byteFormatter.string(fromByteCount: diskSize) : ""
+        summaryLabel.stringValue = diskSize > 0 ? PreviewFormatting.fileByteFormatter.string(fromByteCount: diskSize) : ""
         syncColumnsWithSettings()
         syncSortDescriptorsWithSettings()
 
@@ -170,6 +175,7 @@ public final class FolderArchivePreviewView: NSView {
         let sortAscending = settings.sortAscending
 
         loadTask = Task { [weak self] in
+            defer { self?.loadTask = nil }
             do {
                 let payload = try await BackgroundWork.run(priority: .userInitiated) { () throws -> UncheckedSendableBox<(scanResult: ArchiveScanResult, roots: [PreviewNode], summary: ArchiveTreeSummary)> in
                     let scanResult = try ArchiveScanner.scan(url: url, format: format)
@@ -448,7 +454,6 @@ public final class FolderArchivePreviewView: NSView {
             let id = ColumnID.identifier(for: column)
             outlineView.tableColumn(withIdentifier: id)?.isHidden = !settings.isColumnVisible(column)
         }
-        outlineView.sizeLastColumnToFit()
     }
 
     private func syncSortDescriptorsWithSettings() {
@@ -510,12 +515,15 @@ public final class FolderArchivePreviewView: NSView {
         loadTask?.cancel()
         folderSizingTask?.cancel()
         dimensionTask?.cancel()
+        folderLoadGeneration += 1
+        loadingChildNodeIDs.removeAll()
 
         let showsHiddenFiles = settings.showsHiddenFiles
         let sortField = settings.sortField
         let sortAscending = settings.sortAscending
 
         loadTask = Task { [weak self] in
+            defer { self?.loadTask = nil }
             do {
                 let nodesBox = try await BackgroundWork.run(priority: .userInitiated) {
                     let children = try DirectoryScanner.listChildren(
@@ -563,11 +571,11 @@ public final class FolderArchivePreviewView: NSView {
         let countText = formattedItemCounts(files: fileCount, folders: folderCount)
 
         let knownSum = rootNodes.reduce(into: Int64(0)) { acc, node in
-            acc += node.byteSize ?? 0
+            acc = ArchiveTreeBuilder.saturatingAdd(acc, node.byteSize ?? 0)
         }
 
         if knownSum > 0 {
-            summaryLabel.stringValue = "\(countText) · \(byteFormatter.string(fromByteCount: knownSum))"
+            summaryLabel.stringValue = "\(countText) · \(PreviewFormatting.fileByteFormatter.string(fromByteCount: knownSum))"
         } else {
             summaryLabel.stringValue = countText
         }
@@ -733,9 +741,9 @@ public final class FolderArchivePreviewView: NSView {
         var parts: [String] = []
         parts.append(formattedItemCounts(files: summary.fileCount, folders: summary.folderCount))
 
-        let compressedStr = byteFormatter.string(fromByteCount: archiveFileSize)
+        let compressedStr = PreviewFormatting.fileByteFormatter.string(fromByteCount: archiveFileSize)
         if summary.totalUncompressedBytes > 0 {
-            let uncompressedStr = byteFormatter.string(fromByteCount: summary.totalUncompressedBytes)
+            let uncompressedStr = PreviewFormatting.fileByteFormatter.string(fromByteCount: summary.totalUncompressedBytes)
             parts.append("\(compressedStr) → \(uncompressedStr)")
         } else if archiveFileSize > 0 {
             parts.append(compressedStr)
@@ -830,6 +838,9 @@ public final class FolderArchivePreviewView: NSView {
         menu.removeAllItems()
 
         for column in FolderPreviewColumn.allCases {
+            if case .archive = mode, column == .dimensions {
+                continue
+            }
             let item = NSMenuItem(
                 title: localizedTitle(for: column),
                 action: #selector(toggleColumnVisibility(_:)),
@@ -852,6 +863,8 @@ public final class FolderArchivePreviewView: NSView {
         hiddenItem.target = self
         hiddenItem.state = settings.showsHiddenFiles ? .on : .off
         menu.addItem(hiddenItem)
+
+        guard case .folder = mode else { return }
 
         let thumbItem = NSMenuItem(
             title: PreviewPreferencesStore.localizedCore("Show Icon Previews", comment: "Toggle media thumbnails in preview"),
@@ -893,26 +906,41 @@ public final class FolderArchivePreviewView: NSView {
         case .folder(let url):
             reloadFolderContents(at: url)
         case .archive:
-            let built = ArchiveTreeBuilder.build(
-                from: cachedRawArchiveEntries,
-                showsHiddenFiles: settings.showsHiddenFiles,
-                sortField: settings.sortField,
-                sortAscending: settings.sortAscending,
-                isTruncated: archiveSummary?.isTruncated ?? false
-            )
-            rootNodes = built.roots
-            archiveSummary = built.summary
-            updateArchiveSummaryLabel(built.summary)
-            if rootNodes.isEmpty {
-                showEmptyOrErrorState(
-                    symbolName: "archivebox",
-                    title: PreviewPreferencesStore.localizedCore("Empty Archive", comment: "Empty archive state title")
-                )
-            } else {
-                showOutlineContent()
-                outlineView.reloadData()
-                if rootNodes.count == 1, let first = rootNodes.first, first.isExpandableFolder {
-                    outlineView.expandItem(first)
+            guard archiveSummary != nil, loadTask == nil else { return }
+            let rawEntries = cachedRawArchiveEntries
+            let showsHidden = settings.showsHiddenFiles
+            let sortField = settings.sortField
+            let sortAscending = settings.sortAscending
+            let isTruncated = archiveSummary?.isTruncated ?? false
+
+            loadTask = Task { [weak self] in
+                defer { self?.loadTask = nil }
+                let builtBox = await BackgroundWork.run(priority: .userInitiated) {
+                    let built = ArchiveTreeBuilder.build(
+                        from: rawEntries,
+                        showsHiddenFiles: showsHidden,
+                        sortField: sortField,
+                        sortAscending: sortAscending,
+                        isTruncated: isTruncated
+                    )
+                    return UncheckedSendableBox(value: built)
+                }
+                guard !Task.isCancelled, let self else { return }
+                let built = builtBox.value
+                self.rootNodes = built.roots
+                self.archiveSummary = built.summary
+                self.updateArchiveSummaryLabel(built.summary)
+                if self.rootNodes.isEmpty {
+                    self.showEmptyOrErrorState(
+                        symbolName: "archivebox",
+                        title: PreviewPreferencesStore.localizedCore("Empty Archive", comment: "Empty archive state title")
+                    )
+                } else {
+                    self.showOutlineContent()
+                    self.outlineView.reloadData()
+                    if self.rootNodes.count == 1, let first = self.rootNodes.first, first.isExpandableFolder {
+                        self.outlineView.expandItem(first)
+                    }
                 }
             }
         }
@@ -973,30 +1001,22 @@ public final class FolderArchivePreviewView: NSView {
         guard !nodes.isEmpty else { return false }
 
         let fileURLs = nodes.compactMap(\.fileURL)
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
         if fileURLs.count == nodes.count {
-            return pasteboard.writeObjects(fileURLs as [NSURL])
+            return PreviewPasteboard.copyFileURLs(fileURLs)
         } else {
-            let paths = nodes.map(\.relativePath).joined(separator: "\n")
-            return pasteboard.setString(paths, forType: .string)
+            return PreviewPasteboard.copy(nodes.map(\.relativePath).joined(separator: "\n"), beepOnFailure: false)
         }
     }
 
     @objc private func copyItemFiles(_ _: NSMenuItem) {
         let urls = targetNodesForAction().compactMap(\.fileURL)
-        guard !urls.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.writeObjects(urls as [NSURL])
+        PreviewPasteboard.copyFileURLs(urls)
     }
 
     @objc private func copyItemNames(_ _: NSMenuItem) {
         let names = targetNodesForAction().map(\.name)
         guard !names.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(names.joined(separator: "\n"), forType: .string)
+        PreviewPasteboard.copy(names.joined(separator: "\n"), beepOnFailure: false)
     }
 
     @objc private func copyItemPaths(_ _: NSMenuItem) {
@@ -1004,9 +1024,7 @@ public final class FolderArchivePreviewView: NSView {
             node.fileURL?.path ?? node.relativePath
         }
         guard !paths.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(paths.joined(separator: "\n"), forType: .string)
+        PreviewPasteboard.copy(paths.joined(separator: "\n"), beepOnFailure: false)
     }
 
     @objc private func showItemsInFinder(_ _: NSMenuItem) {
@@ -1017,28 +1035,60 @@ public final class FolderArchivePreviewView: NSView {
 
     // MARK: Lazy Subfolder Loading
 
-    private func ensureChildrenLoaded(for node: PreviewNode) -> [PreviewNode] {
+    private func childrenCount(for node: PreviewNode) -> Int {
         if let existing = node.children {
-            return existing
+            return existing.count
         }
         guard node.isExpandableFolder, let directoryURL = node.fileURL else {
             node.children = []
-            return []
+            return 0
         }
 
-        let loaded = (try? DirectoryScanner.listChildren(
-            of: directoryURL,
-            relativePrefix: node.relativePath,
-            showsHiddenFiles: settings.showsHiddenFiles,
-            sortField: settings.sortField,
-            sortAscending: settings.sortAscending,
-            includeImageDimensions: settings.isColumnVisible(.dimensions)
-        )) ?? []
-        node.children = loaded
-        if settings.calculatesFolderSizes, loaded.contains(where: { $0.isDirectory && $0.byteSize == nil }) {
-            scheduleFolderSizingIfNeeded()
+        let nodeID = ObjectIdentifier(node)
+        guard !loadingChildNodeIDs.contains(nodeID) else {
+            return 0
         }
-        return loaded
+        loadingChildNodeIDs.insert(nodeID)
+
+        let generation = folderLoadGeneration
+        let relativePrefix = node.relativePath
+        let showsHidden = settings.showsHiddenFiles
+        let sortField = settings.sortField
+        let sortAscending = settings.sortAscending
+
+        Task { [weak self] in
+            do {
+                let loadedBox = try await BackgroundWork.run(priority: .userInitiated) {
+                    let loaded = try DirectoryScanner.listChildren(
+                        of: directoryURL,
+                        relativePrefix: relativePrefix,
+                        showsHiddenFiles: showsHidden,
+                        sortField: sortField,
+                        sortAscending: sortAscending,
+                        includeImageDimensions: false
+                    )
+                    return UncheckedSendableBox(value: loaded)
+                }
+                guard let self, self.folderLoadGeneration == generation else { return }
+                self.loadingChildNodeIDs.remove(nodeID)
+                let loaded = loadedBox.value
+                node.children = loaded
+                self.outlineView.reloadItem(node, reloadChildren: true)
+                if self.settings.calculatesFolderSizes,
+                   loaded.contains(where: { $0.isDirectory && $0.byteSize == nil }) {
+                    self.scheduleFolderSizingIfNeeded()
+                }
+                if self.settings.isColumnVisible(.dimensions) {
+                    self.scheduleMissingDimensionsScanIfNeeded()
+                }
+            } catch {
+                guard let self, self.folderLoadGeneration == generation else { return }
+                self.loadingChildNodeIDs.remove(nodeID)
+                node.children = []
+                self.outlineView.reloadItem(node, reloadChildren: true)
+            }
+        }
+        return 0
     }
 }
 
@@ -1100,14 +1150,14 @@ extension FolderArchivePreviewView: NSOutlineViewDataSource, NSOutlineViewDelega
         guard let node = item as? PreviewNode else {
             return rootNodes.count
         }
-        return ensureChildrenLoaded(for: node).count
+        return childrenCount(for: node)
     }
 
     public func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         guard let node = item as? PreviewNode else {
             return rootNodes[index]
         }
-        return ensureChildrenLoaded(for: node)[index]
+        return node.children![index]
     }
 
     public func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
@@ -1141,7 +1191,7 @@ extension FolderArchivePreviewView: NSOutlineViewDataSource, NSOutlineViewDelega
 
         switch column {
         case .size:
-            text = node.byteSize.map { byteFormatter.string(fromByteCount: $0) } ?? "—"
+            text = node.byteSize.map { PreviewFormatting.fileByteFormatter.string(fromByteCount: $0) } ?? "—"
             alignment = .right
             usesMonospacedDigits = true
         case .dateModified:
@@ -1240,7 +1290,9 @@ extension FolderArchivePreviewView: NSOutlineViewDataSource, NSOutlineViewDelega
         )
         lockIcon.isHidden = !node.isEncrypted
 
-        if settings.showsThumbnails, thumbnailLoader.isEligibleForThumbnail(node) {
+        if settings.showsThumbnails,
+           thumbnailLoader.isEligibleForThumbnail(node),
+           !thumbnailLoader.hasCachedThumbnail(for: node, pointSize: 18) {
             let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
             thumbnailLoader.requestThumbnailIfNeeded(for: node, scale: scale, pointSize: 18) { [weak self] thumb in
                 guard let self else { return }
@@ -1266,36 +1318,16 @@ extension FolderArchivePreviewView: NSOutlineViewDataSource, NSOutlineViewDelega
         dimmed: Bool,
         in outlineView: NSOutlineView
     ) -> NSTableCellView {
-        let cell: NSTableCellView
-        let label: NSTextField
-
-        if let reused = outlineView.makeView(withIdentifier: identifier, owner: nil) as? NSTableCellView,
-           let existingLabel = reused.textField {
-            cell = reused
-            label = existingLabel
-        } else {
-            cell = NSTableCellView()
-            cell.identifier = identifier
-
-            label = NSTextField(labelWithString: "")
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.lineBreakMode = .byTruncatingTail
-            cell.textField = label
-            cell.addSubview(label)
-
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-                label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-                label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-            ])
-        }
-
-        label.font = monospacedDigits
-            ? .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-            : .systemFont(ofSize: 11.5, weight: .regular)
-        label.alignment = alignment
-        label.textColor = dimmed ? .tertiaryLabelColor : .secondaryLabelColor
-        label.stringValue = text
-        return cell
+        let font = monospacedDigits
+            ? NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+            : NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        return PreviewTableCellFactory.makeTextCell(
+            identifier: identifier,
+            in: outlineView,
+            text: text,
+            font: font,
+            textColor: dimmed ? .tertiaryLabelColor : .secondaryLabelColor,
+            alignment: alignment
+        )
     }
 }

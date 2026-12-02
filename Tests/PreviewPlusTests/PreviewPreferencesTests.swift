@@ -17,13 +17,20 @@ struct PreviewPreferencesTests {
         try body(defaults)
     }
 
-    @Test("AppearanceMode resolves light and dark schemes")
+    @Test("AppearanceMode resolves schemes and removes default key when set to automatic")
     func appearanceModeResolution() {
         withTempDefaults { defaults in
             #expect(AppearanceMode.read(from: defaults) == .automatic)
+            #expect(AppearanceMode.automatic.explicitColorScheme == nil)
+            #expect(AppearanceMode.light.explicitColorScheme == .light)
+            #expect(AppearanceMode.dark.explicitColorScheme == .dark)
 
             AppearanceMode.write(.dark, to: defaults)
             #expect(AppearanceMode.read(from: defaults) == .dark)
+            #expect(defaults.string(forKey: AppearanceMode.defaultsKey) == AppearanceMode.dark.rawValue)
+
+            AppearanceMode.write(.automatic, to: defaults)
+            #expect(defaults.object(forKey: AppearanceMode.defaultsKey) == nil)
             #expect(AppearanceMode.dark.resolvedColorScheme(systemIsDark: false) == .dark)
             #expect(AppearanceMode.light.resolvedColorScheme(systemIsDark: true) == .light)
             #expect(AppearanceMode.automatic.resolvedColorScheme(systemIsDark: true) == .dark)
@@ -31,7 +38,7 @@ struct PreviewPreferencesTests {
         }
     }
 
-    @Test("FolderPreviewSettings round-trips through UserDefaults")
+    @Test("FolderPreviewSettings round-trips and removes default key on reset")
     func folderPreviewSettingsRoundTrip() {
         withTempDefaults { defaults in
             var settings = FolderPreviewSettings()
@@ -44,41 +51,27 @@ struct PreviewPreferencesTests {
             let decoded = FolderPreviewSettings.read(from: defaults)
             #expect(decoded == settings)
             #expect(decoded.isColumnVisible(.dimensions))
+
+            FolderPreviewSettings.write(FolderPreviewSettings(), to: defaults)
+            #expect(defaults.object(forKey: FolderPreviewSettings.defaultsKey) == nil)
         }
     }
 
-    @Test("ThemeColorsSetting and ThemePreset round-trip and clear saved looks")
-    func themeColorsAndPresets() {
-        withTempDefaults { defaults in
-            var colors = ThemeColorsSetting()
-            colors.setHex("#112233", .windowBackground, .dark)
-            colors.setHex("#AABBCC", .linkColor, .light)
-            ThemeColorsSetting.write(colors, to: defaults)
-
-            let loaded = ThemeColorsSetting.read(from: defaults)
-            #expect(loaded.hexValue(.windowBackground, .dark) == "#112233")
-            #expect(loaded.hexValue(.linkColor, .light) == "#AABBCC")
-            #expect(loaded.markdownThemeOverrides?.darkPageBackground == "#112233")
-            #expect(loaded.markdownThemeOverrides?.lightLink == "#AABBCC")
-
-            let calm = ThemePreset.builtIn.first { $0.name == "Calm" }!
-            calm.recordApplied(in: defaults)
-            #expect(ThemePreset.applied(in: defaults).name == "Calm")
-            #expect(calm.requiredAppearance == .light)
-
-            let customLook = ThemePreset.SavedLook(
-                colors: loaded,
-                font: .georgia,
-                layout: ReaderLayoutSetting(boldText: true),
-                appearance: .light
-            )
-            calm.save(customLook, in: defaults)
-            #expect(calm.restoredLook(in: defaults).layout.boldText == true)
-
-            ThemePreset.clearAllSavedLooks(in: defaults)
-            #expect(ThemePreset.applied(in: defaults).name == ThemePreset.defaultPreset.name)
-            #expect(calm.restoredLook(in: defaults).layout.boldText == false)
-        }
+    @Test("ReaderLayoutSetting clamps out-of-range values")
+    func readerLayoutClamping() {
+        let clamped = ReaderLayoutSetting(
+            boldText: true,
+            isCustomized: true,
+            lineSpacing: 0.2,
+            characterSpacingPercent: 100,
+            wordSpacingPercent: -50,
+            marginsPercent: 500
+        )
+        #expect(clamped.lineSpacing == 1.0)
+        #expect(clamped.characterSpacingPercent == 12.0)
+        #expect(clamped.wordSpacingPercent == -10.0)
+        #expect(clamped.marginsPercent == 100.0)
+        #expect(clamped.boldText == true)
     }
 
     @Test("IgnoredExtensionsSetting normalizes, isolates groups, and throws CocoaError.featureUnsupported")

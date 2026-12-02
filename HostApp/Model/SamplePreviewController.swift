@@ -2,12 +2,15 @@
 //  SamplePreviewController.swift
 //  PreviewPlus
 //
+//  Manages Quick Look panel previewing of bundled sample files.
+//
 
 import AppKit
 import Observation
+import PreviewCore
 import Quartz
 
-struct SamplePreviewItem: Identifiable, Hashable {
+struct SamplePreviewItem: Identifiable {
     let id: String
     let title: String
     let subtitle: String
@@ -27,7 +30,7 @@ struct SamplePreviewItem: Identifiable, Hashable {
             id: "folder",
             title: "SampleFolder",
             subtitle: L("Folder tree & sizes"),
-            badge: "FOLDER",
+            badge: PreviewPreferencesStore.localizedCore("FOLDER", comment: "Folder badge in Quick Look header"),
             iconName: "folder.fill",
             resourceSubpath: "SampleFolder"
         ),
@@ -88,15 +91,19 @@ final class SamplePreviewController: NSObject, QLPreviewPanelDataSource, QLPrevi
     static let shared = SamplePreviewController()
 
     var selectedID: String = SamplePreviewItem.all[0].id
-    private var activeURL: URL?
 
     var selectedItem: SamplePreviewItem {
         SamplePreviewItem.all.first { $0.id == selectedID } ?? SamplePreviewItem.all[0]
     }
 
+    private var selectedIndex: Int {
+        SamplePreviewItem.all.firstIndex { $0.id == selectedID } ?? 0
+    }
+
     func beginControl(of panel: QLPreviewPanel) {
         panel.dataSource = self
         panel.delegate = self
+        panel.currentPreviewItemIndex = selectedIndex
     }
 
     func endControl(of panel: QLPreviewPanel) {
@@ -106,22 +113,40 @@ final class SamplePreviewController: NSObject, QLPreviewPanelDataSource, QLPrevi
         if panel.delegate === self {
             panel.delegate = nil
         }
+        SettingsModel.shared.refreshFromExternalSources()
+    }
+
+    func select(_ item: SamplePreviewItem) {
+        selectedID = item.id
+        if let panel = QLPreviewPanel.shared(),
+           panel.isVisible,
+           panel.dataSource === self,
+           let index = SamplePreviewItem.all.firstIndex(where: { $0.id == item.id }) {
+            panel.currentPreviewItemIndex = index
+        }
+    }
+
+    func moveSelection(by delta: Int) {
+        let items = SamplePreviewItem.all
+        guard !items.isEmpty else { return }
+        let currentIndex = items.firstIndex { $0.id == selectedID } ?? 0
+        let nextIndex = max(0, min(items.count - 1, currentIndex + delta))
+        select(items[nextIndex])
     }
 
     func preview(_ item: SamplePreviewItem) {
         selectedID = item.id
-        guard let url = item.url else { return }
-        activeURL = url
+        let index = SamplePreviewItem.all.firstIndex { $0.id == item.id } ?? 0
 
         guard let panel = QLPreviewPanel.shared() else { return }
-        if panel.isVisible {
-            panel.updateController()
-            panel.reloadData()
-        } else {
+        if !panel.isVisible {
             panel.makeKeyAndOrderFront(nil)
+        }
+        if panel.dataSource !== self {
             panel.updateController()
             panel.reloadData()
         }
+        panel.currentPreviewItemIndex = index
     }
 
     func togglePreviewForSelected() {
@@ -141,13 +166,33 @@ final class SamplePreviewController: NSObject, QLPreviewPanelDataSource, QLPrevi
 
     nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
         MainActor.assumeIsolated {
-            activeURL == nil ? 0 : 1
+            SamplePreviewItem.all.count
         }
     }
 
     nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        MainActor.assumeIsolated {
-            activeURL as NSURL?
+        let url: URL? = MainActor.assumeIsolated {
+            guard SamplePreviewItem.all.indices.contains(index) else { return nil }
+            return SamplePreviewItem.all[index].url
+        }
+        return url as NSURL?
+    }
+
+    // MARK: - QLPreviewPanelDelegate
+
+    nonisolated func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard let event, event.type == .keyDown else { return false }
+        let keyCode = event.keyCode
+        return MainActor.assumeIsolated {
+            if keyCode == 126 { // Up arrow
+                moveSelection(by: -1)
+                return true
+            }
+            if keyCode == 125 { // Down arrow
+                moveSelection(by: 1)
+                return true
+            }
+            return false
         }
     }
 }

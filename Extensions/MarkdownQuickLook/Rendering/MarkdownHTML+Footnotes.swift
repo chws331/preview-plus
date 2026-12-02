@@ -17,6 +17,7 @@ nonisolated extension MarkdownHTML {
         let markdown: String
         let definitions: [FootnoteDefinition]
         let references: [FootnoteReference]
+        let referenceTokenPrefix: String
     }
 
     struct FootnoteDefinition {
@@ -49,8 +50,15 @@ nonisolated extension MarkdownHTML {
     }()
 
     static func extractFootnotes(from markdown: String) -> FootnoteExtraction {
+        let refPrefix = uniqueTokenPrefix(base: "MdPreviewFootnoteRef", in: markdown)
+        let protectPrefix = uniqueTokenPrefix(base: "MdPreviewFootnoteProtect", in: markdown)
         guard markdown.contains("[^") else {
-            return FootnoteExtraction(markdown: markdown, definitions: [], references: [])
+            return FootnoteExtraction(
+                markdown: markdown,
+                definitions: [],
+                references: [],
+                referenceTokenPrefix: refPrefix
+            )
         }
 
         let split = splitFootnoteDefinitions(from: markdown)
@@ -58,11 +66,11 @@ nonisolated extension MarkdownHTML {
 
         let afterFences = replaceFullMatches(of: codeFenceRegex, in: split.markdown) { full in
             protected.append(full)
-            return "MdPreviewFootnoteProtect\(protected.count - 1)Token"
+            return "\(protectPrefix)\(protected.count - 1)Token"
         }
         let afterInlineCode = replaceFullMatches(of: inlineCodeRegex, in: afterFences) { full in
             protected.append(full)
-            return "MdPreviewFootnoteProtect\(protected.count - 1)Token"
+            return "\(protectPrefix)\(protected.count - 1)Token"
         }
 
         var orderedDefinitions: [FootnoteDefinition] = []
@@ -89,14 +97,14 @@ nonisolated extension MarkdownHTML {
 
             let ordinal = (referenceOrdinalsByNumber[definition.number] ?? 0) + 1
             referenceOrdinalsByNumber[definition.number] = ordinal
-            let token = "MdPreviewFootnoteRef\(references.count)Token"
+            let token = "\(refPrefix)\(references.count)Token"
             references.append(FootnoteReference(number: definition.number, ordinal: ordinal))
             return token
         }
 
         let restored = restoreIndexedTokens(
             in: replacedReferences,
-            prefix: "MdPreviewFootnoteProtect",
+            prefix: protectPrefix,
             suffix: "Token",
             replacements: protected
         )
@@ -104,7 +112,8 @@ nonisolated extension MarkdownHTML {
         return FootnoteExtraction(
             markdown: restored,
             definitions: orderedDefinitions,
-            references: references
+            references: references,
+            referenceTokenPrefix: refPrefix
         )
     }
 
@@ -116,9 +125,24 @@ nonisolated extension MarkdownHTML {
         var output: [String] = []
         var definitions: [String: (label: String, content: String, sourceLine: Int)] = [:]
         var index = 0
+        var activeFence: (character: Character, length: Int)?
 
         while index < lines.count {
             let line = lines[index]
+            if let fence = activeFence {
+                output.append(line)
+                if isClosingCodeFence(line, character: fence.character, minimumLength: fence.length) {
+                    activeFence = nil
+                }
+                index += 1
+                continue
+            }
+            if let opened = openingCodeFence(in: line) {
+                activeFence = opened
+                output.append(line)
+                index += 1
+                continue
+            }
             if let match = firstMatch(of: footnoteDefinitionRegex, in: line) {
                 let definitionStartIndex = index
                 let nsLine = line as NSString
@@ -160,6 +184,45 @@ nonisolated extension MarkdownHTML {
         }
 
         return (output.joined(separator: "\n"), definitions)
+    }
+
+    private static func openingCodeFence(in line: String) -> (character: Character, length: Int)? {
+        var spaces = 0
+        var idx = line.startIndex
+        while idx < line.endIndex, line[idx] == " ", spaces < 3 {
+            spaces += 1
+            idx = line.index(after: idx)
+        }
+        guard idx < line.endIndex else { return nil }
+        let fenceChar = line[idx]
+        guard fenceChar == "`" || fenceChar == "~" else { return nil }
+        var end = idx
+        var count = 0
+        while end < line.endIndex, line[end] == fenceChar {
+            count += 1
+            end = line.index(after: end)
+        }
+        guard count >= 3 else { return nil }
+        if fenceChar == "`", line[end...].contains("`") {
+            return nil
+        }
+        return (fenceChar, count)
+    }
+
+    private static func isClosingCodeFence(_ line: String, character: Character, minimumLength: Int) -> Bool {
+        var spaces = 0
+        var idx = line.startIndex
+        while idx < line.endIndex, line[idx] == " ", spaces < 3 {
+            spaces += 1
+            idx = line.index(after: idx)
+        }
+        var count = 0
+        while idx < line.endIndex, line[idx] == character {
+            count += 1
+            idx = line.index(after: idx)
+        }
+        guard count >= minimumLength else { return false }
+        return line[idx...].allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
     }
 
 
@@ -225,7 +288,7 @@ nonisolated extension MarkdownHTML {
         }
         return restoreIndexedTokens(
             in: html,
-            prefix: "MdPreviewFootnoteRef",
+            prefix: footnotes.referenceTokenPrefix,
             suffix: "Token",
             replacements: replacements
         )
@@ -234,7 +297,8 @@ nonisolated extension MarkdownHTML {
     static func renderFootnoteDefinitions(
         _ footnotes: FootnoteExtraction,
         sourceLineOffset: Int,
-        strictLineBreaks: Bool
+        strictLineBreaks: Bool,
+        highlightsCode: Bool = true
     ) -> FootnoteDefinitionRenderResult {
         guard !footnotes.definitions.isEmpty else {
             return FootnoteDefinitionRenderResult(
@@ -251,7 +315,8 @@ nonisolated extension MarkdownHTML {
             let renderedContent = renderFootnoteDefinitionContent(
                 definition.content,
                 sourceLineOffset: sourceLineOffset + definition.sourceLine - 1,
-                strictLineBreaks: strictLineBreaks
+                strictLineBreaks: strictLineBreaks,
+                highlightsCode: highlightsCode
             )
             containsMath = containsMath || renderedContent.containsMath
             containsMermaid = containsMermaid || renderedContent.containsMermaid
@@ -305,12 +370,14 @@ nonisolated extension MarkdownHTML {
     private static func renderFootnoteDefinitionContent(
         _ markdown: String,
         sourceLineOffset: Int,
-        strictLineBreaks: Bool
+        strictLineBreaks: Bool,
+        highlightsCode: Bool
     ) -> FootnoteDefinitionRenderResult {
         let math = extractMath(from: markdown.trimmingCharacters(in: .whitespacesAndNewlines))
         let formatted = EscapingHTMLFormatter.format(
             math.processedMarkdown,
             sourceLineOffset: sourceLineOffset,
+            highlightsCode: highlightsCode,
             strictLineBreaks: strictLineBreaks
         )
         let mermaidResult = renderMermaidBlocks(in: formatted)

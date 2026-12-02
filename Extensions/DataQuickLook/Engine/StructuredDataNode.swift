@@ -2,6 +2,8 @@
 //  StructuredDataNode.swift
 //  DataQuickLook
 //
+//  Tree model and parsers for JSON, JSON5, JSONC, JSONL, Property Lists, and Provisioning Profiles.
+//
 
 import Foundation
 import PreviewCore
@@ -89,14 +91,20 @@ final class StructuredDataNode: @unchecked Sendable {
         if let dict = value as? [String: Any] {
             self.kind = .object
             self.childCount = dict.count
-            self.displayValue = "{ \(dict.count) \(dict.count == 1 ? "key" : "keys") }"
+            self.displayValue = String.localizedStringWithFormat(
+                PreviewPreferencesStore.localizedCore("{ %d keys }", comment: "JSON object summary"),
+                dict.count
+            )
             self.rawContainer = dict
             self.rawLeafData = nil
             self.staticCopyString = nil
         } else if let array = value as? [Any] {
             self.kind = .array
             self.childCount = array.count
-            self.displayValue = "[ \(array.count) \(array.count == 1 ? "item" : "items") ]"
+            self.displayValue = String.localizedStringWithFormat(
+                PreviewPreferencesStore.localizedCore("[ %d items ]", comment: "JSON array summary"),
+                array.count
+            )
             self.rawContainer = array
             self.rawLeafData = nil
             self.staticCopyString = nil
@@ -140,7 +148,10 @@ final class StructuredDataNode: @unchecked Sendable {
         } else if let data = value as? Data {
             self.kind = .data
             self.childCount = 0
-            self.displayValue = "<\(data.count) bytes>"
+            self.displayValue = String.localizedStringWithFormat(
+                PreviewPreferencesStore.localizedCore("<%d bytes>", comment: "Binary data summary"),
+                data.count
+            )
             self.rawContainer = nil
             self.rawLeafData = data
             self.staticCopyString = nil
@@ -180,17 +191,38 @@ final class StructuredDataNode: @unchecked Sendable {
     }
 
     private static func escapedObjectPath(parent: String, key: String) -> String {
-        let isSimple = key.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
-        if isSimple, !key.isEmpty {
+        let isSimple = !key.isEmpty
+            && !(key.first?.isNumber ?? false)
+            && key.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+        if isSimple {
             return "\(parent).\(key)"
         }
-        let escaped = key.replacingOccurrences(of: "\"", with: "\\\"")
+        let escaped = key
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
         return "\(parent)[\"\(escaped)\"]"
     }
 
+    private static func jsonSerializableValue(_ value: Any) -> Any {
+        if let dict = value as? [String: Any] {
+            return dict.mapValues(jsonSerializableValue)
+        }
+        if let array = value as? [Any] {
+            return array.map(jsonSerializableValue)
+        }
+        if let date = value as? Date {
+            return date.ISO8601Format()
+        }
+        if let data = value as? Data {
+            return data.prefix(65_536).base64EncodedString()
+        }
+        return value
+    }
+
     private static func jsonSnippet(from object: Any) -> String? {
-        guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+        let normalized = jsonSerializableValue(object)
+        guard JSONSerialization.isValidJSONObject(normalized),
+              let data = try? JSONSerialization.data(withJSONObject: normalized, options: [.prettyPrinted, .sortedKeys]),
               let str = String(data: data, encoding: .utf8) else {
             return nil
         }
@@ -201,23 +233,25 @@ final class StructuredDataNode: @unchecked Sendable {
 
     static func parseJSON(data: Data) throws -> StructuredDataNode {
         let payload = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
-        if let direct = try? JSONSerialization.jsonObject(with: payload, options: [.fragmentsAllowed]) {
+        if let direct = try? JSONSerialization.jsonObject(with: payload, options: [.fragmentsAllowed, .json5Allowed]) {
             return StructuredDataNode(key: "root", keyPath: "$", value: direct)
         }
-        // Fallback for JSONC (strip // and /* */ comments + trailing commas outside strings)
-        guard let text = String(data: payload, encoding: .utf8) else {
+        // Fallback for JSONC / UTF-16 JSON with comments + trailing commas
+        let text = BoundedFileReader.decodeUTF8Prefix(from: data, isTruncated: false)
+        guard !text.isEmpty else {
             throw StructuredDataError.invalidJSON
         }
         let stripped = stripJSONCommentsAndTrailingCommas(text)
         guard let cleanData = stripped.data(using: .utf8),
-              let parsed = try? JSONSerialization.jsonObject(with: cleanData, options: [.fragmentsAllowed]) else {
+              let parsed = try? JSONSerialization.jsonObject(with: cleanData, options: [.fragmentsAllowed, .json5Allowed]) else {
             throw StructuredDataError.invalidJSON
         }
         return StructuredDataNode(key: "root", keyPath: "$", value: parsed)
     }
 
-    static func parseJSONLines(text: String, maxLines: Int = 1_000) throws -> StructuredDataNode {
+    static func parseJSONLines(text: String, maxLines: Int = 1_000) throws -> (root: StructuredDataNode, isTruncated: Bool) {
         var items: [Any] = []
+        var isTruncated = false
         for rawLine in text.split(whereSeparator: \.isNewline) {
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
@@ -225,19 +259,42 @@ final class StructuredDataNode: @unchecked Sendable {
                   let parsed = try? JSONSerialization.jsonObject(with: lineData, options: [.fragmentsAllowed]) else {
                 continue
             }
-            items.append(parsed)
             if items.count >= maxLines {
+                isTruncated = true
                 break
             }
+            items.append(parsed)
         }
         guard !items.isEmpty else {
             throw StructuredDataError.invalidJSON
         }
-        return StructuredDataNode(key: "root", keyPath: "$", value: items)
+        return (StructuredDataNode(key: "root", keyPath: "$", value: items), isTruncated)
     }
 
     static func parsePropertyList(data: Data) throws -> StructuredDataNode {
         guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) else {
+            throw StructuredDataError.invalidPropertyList
+        }
+        return StructuredDataNode(key: "root", keyPath: "$", value: plist)
+    }
+
+    static func parseProvisioningProfile(data: Data) throws -> StructuredDataNode {
+        if let direct = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
+            return StructuredDataNode(key: "root", keyPath: "$", value: direct)
+        }
+
+        let xmlHeader = Data("<?xml".utf8)
+        let plistOpen = Data("<plist".utf8)
+        let plistClose = Data("</plist>".utf8)
+
+        let startRange = data.range(of: xmlHeader) ?? data.range(of: plistOpen)
+        guard let start = startRange?.lowerBound,
+              let endRange = data.range(of: plistClose, options: [], in: start..<data.endIndex) else {
+            throw StructuredDataError.invalidPropertyList
+        }
+
+        let plistData = Data(data[start..<endRange.upperBound])
+        guard let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) else {
             throw StructuredDataError.invalidPropertyList
         }
         return StructuredDataNode(key: "root", keyPath: "$", value: plist)
@@ -273,7 +330,7 @@ final class StructuredDataNode: @unchecked Sendable {
 
             if c == "/" && i + 1 < count && chars[i + 1] == "/" {
                 i += 2
-                while i < count && chars[i] != "\n" { i += 1 }
+                while i < count && chars[i] != "\n" && chars[i] != "\r" { i += 1 }
                 continue
             }
 
@@ -281,6 +338,7 @@ final class StructuredDataNode: @unchecked Sendable {
                 i += 2
                 while i + 1 < count && !(chars[i] == "*" && chars[i + 1] == "/") { i += 1 }
                 i = min(count, i + 2)
+                output.append(" ")
                 continue
             }
 
@@ -292,7 +350,7 @@ final class StructuredDataNode: @unchecked Sendable {
                         j += 1
                     } else if next == "/" && j + 1 < count && chars[j + 1] == "/" {
                         j += 2
-                        while j < count && chars[j] != "\n" { j += 1 }
+                        while j < count && chars[j] != "\n" && chars[j] != "\r" { j += 1 }
                     } else if next == "/" && j + 1 < count && chars[j + 1] == "*" {
                         j += 2
                         while j + 1 < count && !(chars[j] == "*" && chars[j + 1] == "/") { j += 1 }

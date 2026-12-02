@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ko</string>
+	</array>
 	<key>PreviewPlusAppGroupIdentifier</key>
 	<string>$(DEVELOPMENT_TEAM).app.previewplus</string>
 	<key>NSExtension</key>
@@ -18,9 +25,30 @@
 				<string>org.gnu.gnu-zip-archive</string>
 				<string>org.gnu.gnu-zip-tar-archive</string>
 				<string>public.bzip2-archive</string>
-				<string>org.bzip.bzip2-tar-archive</string>
+				<string>app.previewplus.archive.bzip2</string>
+				<string>public.tar-bzip2-archive</string>
 				<string>org.tukaani.xz-archive</string>
+				<string>org.tukaani.tar-xz-archive</string>
 				<string>org.tukaani.xz-tar-archive</string>
+				<string>org.tukaani.lzma-archive</string>
+				<string>public.lzip-archive</string>
+				<string>public.lzip-tar-archive</string>
+				<string>public.z-archive</string>
+				<string>com.apple.itunes.ipa</string>
+				<string>public.archive.apk</string>
+				<string>com.sun.java-archive</string>
+				<string>com.sun.web-application-archive</string>
+				<string>com.apple.installer-package-archive</string>
+				<string>com.apple.xar-archive</string>
+				<string>public.iso-image</string>
+				<string>com.microsoft.cab</string>
+				<string>public.cpio-archive</string>
+				<string>public.archive.lha</string>
+				<string>app.previewplus.archive.zip-package</string>
+				<string>app.previewplus.archive.tar-lzma</string>
+				<string>app.previewplus.archive.tar-compress</string>
+				<string>app.previewplus.archive.deb</string>
+				<string>app.previewplus.archive.rpm</string>
 			</array>
 			<key>QLSupportsSearchableItems</key>
 			<false/>
@@ -114,6 +142,202 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>txz</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.archive</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>ZIP-Based Package Archive</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.archive.zip-package</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>aab</string>
+					<string>ear</string>
+					<string>whl</string>
+					<string>vsix</string>
+					<string>xpi</string>
+					<string>crx</string>
+					<string>nupkg</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.tar-archive</string>
+				<string>public.archive</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>LZMA Tar Archive</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.archive.tar-lzma</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>tlz</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.tar-archive</string>
+				<string>public.archive</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Compressed Tar Archive</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.archive.tar-compress</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>taz</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Debian Package</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.archive.deb</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>deb</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/vnd.debian.binary-package</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>RPM Package</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.archive.rpm</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>rpm</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-rpm</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.bzip2-archive</string>
+				<string>public.archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Bzip2 Archive</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.archive.bzip2</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>bzip2</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>LZMA Archive</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.tukaani.lzma-archive</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>lzma</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Lzip Archive</string>
+			<key>UTTypeIdentifier</key>
+			<string>public.lzip-archive</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>lz</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.archive</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Android Package</string>
+			<key>UTTypeIdentifier</key>
+			<string>public.archive.apk</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>apk</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>LHA Archive</string>
+			<key>UTTypeIdentifier</key>
+			<string>public.archive.lha</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>lha</string>
+					<string>lzh</string>
 				</array>
 			</dict>
 		</dict>

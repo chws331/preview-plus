@@ -92,7 +92,11 @@ public struct FolderPreviewSettings: Equatable, Codable, Sendable {
     }
 
     public static func write(_ settings: Self, to defaults: UserDefaults?) {
-        guard let data = try? JSONEncoder().encode(settings) else { return }
-        defaults?.set(data, forKey: defaultsKey)
+        guard let defaults else { return }
+        if settings == Self() {
+            defaults.removeObject(forKey: defaultsKey)
+        } else if let data = try? JSONEncoder().encode(settings) {
+            defaults.set(data, forKey: defaultsKey)
+        }
     }
 }

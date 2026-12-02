@@ -2,6 +2,8 @@
 //  SQLiteReader.swift
 //  DataQuickLook
 //
+//  Read-only SQLite inspector using system libsqlite3 with cancellation support.
+//
 
 import Darwin
 import Foundation
@@ -20,7 +22,11 @@ enum SQLiteCellValue: Equatable, Sendable {
         case .integer(let v): return String(v)
         case .real(let v): return String(v)
         case .text(let s): return s
-        case .blob(let count): return "<BLOB \(count) bytes>"
+        case .blob(let count):
+            return String.localizedStringWithFormat(
+                PreviewPreferencesStore.localizedCore("<BLOB %d bytes>", comment: "SQLite BLOB cell placeholder"),
+                count
+            )
         }
     }
 
@@ -71,6 +77,12 @@ enum SQLiteReaderError: LocalizedError, Equatable, Sendable {
 
 enum SQLiteReader {
     private static let sqliteOK: CInt = 0
+    private static let sqliteBusy: CInt = 5
+    private static let sqliteLocked: CInt = 6
+    private static let sqliteReadonly: CInt = 8
+    private static let sqliteInterruptCode: CInt = 9
+    private static let sqliteIOErr: CInt = 10
+    private static let sqliteCantOpen: CInt = 14
     private static let sqliteRow: CInt = 100
     private static let sqliteDone: CInt = 101
 
@@ -102,6 +114,7 @@ enum SQLiteReader {
         let columnText: @convention(c) (OpaquePointer?, CInt) -> UnsafePointer<UInt8>?
         let columnBytes: @convention(c) (OpaquePointer?, CInt) -> CInt
         let errmsg: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>?
+        let errcode: (@convention(c) (OpaquePointer?) -> CInt)?
 
         static func load() -> Self? {
             guard let handle = dlopen("/usr/lib/libsqlite3.dylib", RTLD_LAZY | RTLD_LOCAL) else {
@@ -131,6 +144,8 @@ enum SQLiteReader {
                 return nil
             }
 
+            let errcode = sym("sqlite3_errcode", as: (@convention(c) (OpaquePointer?) -> CInt).self)
+
             return Self(
                 openV2: openV2,
                 closeV2: closeV2,
@@ -144,36 +159,35 @@ enum SQLiteReader {
                 columnDouble: columnDouble,
                 columnText: columnText,
                 columnBytes: columnBytes,
-                errmsg: errmsg
+                errmsg: errmsg,
+                errcode: errcode
             )
         }
     }
 
     private static let lib = LibSQLiteSymbols.load()
 
-    static func listTables(at url: URL) throws -> [SQLiteTableInfo] {
-        guard let lib else { throw SQLiteReaderError.libraryUnavailable }
-        return try withReadOnlyConnection(at: url, lib: lib) { db in
-            try listTables(db: db, lib: lib)
-        }
-    }
-
     static func inspectDatabase(
         at url: URL,
         maxRows: Int = 500
-    ) throws -> (tables: [SQLiteTableInfo], initialQuery: SQLiteQueryResult?) {
+    ) throws -> (tables: [SQLiteTableInfo], initialQuery: SQLiteQueryResult?, initialError: String?) {
         guard let lib else { throw SQLiteReaderError.libraryUnavailable }
         return try withReadOnlyConnection(at: url, lib: lib) { db in
             let tables = try listTables(db: db, lib: lib)
-            let initialQuery: SQLiteQueryResult?
             if let first = tables.first {
                 let quoted = quoteIdentifier(first.name)
                 let sql = "SELECT * FROM \(quoted) LIMIT \(max(1, maxRows) + 1)"
-                initialQuery = try? execute(sql: sql, db: db, lib: lib, maxRows: maxRows)
+                do {
+                    let initialQuery = try execute(sql: sql, db: db, lib: lib, maxRows: maxRows)
+                    return (tables, initialQuery, nil)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    return (tables, nil, error.localizedDescription)
+                }
             } else {
-                initialQuery = nil
+                return (tables, nil, nil)
             }
-            return (tables, initialQuery)
         }
     }
 
@@ -227,6 +241,44 @@ enum SQLiteReader {
 
     // MARK: - Private Helpers
 
+    private static func shouldRetryImmutable(status: CInt) -> Bool {
+        [sqliteBusy, sqliteLocked, sqliteReadonly, sqliteIOErr, sqliteCantOpen].contains(status)
+    }
+
+    private static func enforceQueryOnly(db: OpaquePointer, lib: LibSQLiteSymbols) {
+        var stmt: OpaquePointer?
+        let sql = "PRAGMA query_only = ON"
+        if sql.withCString({ lib.prepareV2(db, $0, -1, &stmt, nil) }) == sqliteOK, let stmt {
+            _ = lib.step(stmt)
+            _ = lib.finalize(stmt)
+        }
+    }
+
+    private struct RetryableSQLiteError: Error {
+        let underlying: SQLiteReaderError
+    }
+
+    private static func runWithInterrupt<T>(
+        connHandle: OpaquePointer,
+        lib: LibSQLiteSymbols,
+        allowImmutableRetry: Bool,
+        operation: (OpaquePointer) throws -> T
+    ) throws -> T {
+        defer { _ = lib.closeV2(connHandle) }
+        enforceQueryOnly(db: connHandle, lib: lib)
+        try Task.checkCancellation()
+        do {
+            return try operation(connHandle)
+        } catch let error as SQLiteReaderError {
+            if allowImmutableRetry,
+               let code = lib.errcode?(connHandle),
+               shouldRetryImmutable(status: code) {
+                throw RetryableSQLiteError(underlying: error)
+            }
+            throw error
+        }
+    }
+
     private static func withReadOnlyConnection<T>(
         at url: URL,
         lib: LibSQLiteSymbols,
@@ -240,18 +292,23 @@ enum SQLiteReader {
 
         if directStatus == sqliteOK, let conn = db {
             do {
-                let value = try operation(conn)
-                _ = lib.closeV2(conn)
-                return value
-            } catch is CancellationError {
-                _ = lib.closeV2(conn)
-                throw CancellationError()
-            } catch {
-                _ = lib.closeV2(conn)
+                return try runWithInterrupt(
+                    connHandle: conn,
+                    lib: lib,
+                    allowImmutableRetry: true,
+                    operation: operation
+                )
+            } catch is RetryableSQLiteError {
                 // Fall back to immutable URI mode for WAL databases inside read-only sandbox directories.
             }
-        } else if let conn = db {
-            _ = lib.closeV2(conn)
+        } else {
+            let status = db.flatMap { lib.errcode?($0) } ?? directStatus
+            if let conn = db {
+                _ = lib.closeV2(conn)
+            }
+            if directStatus != sqliteOK && !shouldRetryImmutable(status: status) {
+                throw SQLiteReaderError.openFailed("")
+            }
         }
 
         var immutableDB: OpaquePointer?
@@ -266,8 +323,12 @@ enum SQLiteReader {
             if let conn = immutableDB { _ = lib.closeV2(conn) }
             throw SQLiteReaderError.openFailed(msg)
         }
-        defer { _ = lib.closeV2(conn) }
-        return try operation(conn)
+        return try runWithInterrupt(
+            connHandle: conn,
+            lib: lib,
+            allowImmutableRetry: false,
+            operation: operation
+        )
     }
 
     private static func quickRowCount(tableName: String, db: OpaquePointer, lib: LibSQLiteSymbols) -> Int? {
@@ -293,6 +354,10 @@ enum SQLiteReader {
             lib.prepareV2(db, cSQL, -1, &stmt, nil)
         }
         guard prepStatus == sqliteOK, let statement = stmt else {
+            let code = lib.errcode?(db) ?? prepStatus
+            if code == sqliteInterruptCode || Task.isCancelled {
+                throw CancellationError()
+            }
             let msg = lib.errmsg(db).map { String(cString: $0) } ?? ""
             throw SQLiteReaderError.queryFailed(msg)
         }
@@ -316,6 +381,10 @@ enum SQLiteReader {
                 break
             }
             if stepStatus != sqliteRow {
+                let code = lib.errcode?(db) ?? stepStatus
+                if code == sqliteInterruptCode || Task.isCancelled {
+                    throw CancellationError()
+                }
                 let msg = lib.errmsg(db).map { String(cString: $0) } ?? ""
                 throw SQLiteReaderError.queryFailed(msg)
             }

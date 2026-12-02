@@ -10,12 +10,10 @@ public enum PreviewPreferencesStore {
 
     private final class BundleToken {}
 
-    public static var coreBundle: Bundle {
-        Bundle(for: BundleToken.self)
-    }
+    public static let coreBundle = Bundle(for: BundleToken.self)
 
-    public static func localizedCore(_ key: String, value: String = "", comment: String = "") -> String {
-        coreBundle.localizedString(forKey: key, value: value.isEmpty ? key : value, table: nil)
+    public static func localizedCore(_ key: String, comment: String = "") -> String {
+        coreBundle.localizedString(forKey: key, value: key, table: nil)
     }
 
     private nonisolated(unsafe) static let cachedDefaultSharedDefaults: UserDefaults? = {
@@ -45,10 +43,5 @@ public enum PreviewPreferencesStore {
 
     public static func storageDefaults(bundle: Bundle = .main) -> UserDefaults {
         sharedDefaults(bundle: bundle) ?? .standard
-    }
-
-    public static func appGroupContainerURL(bundle: Bundle = .main) -> URL? {
-        guard let identifier = appGroupIdentifier(bundle: bundle) else { return nil }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
     }
 }

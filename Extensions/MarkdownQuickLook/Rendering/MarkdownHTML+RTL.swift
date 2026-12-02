@@ -22,11 +22,6 @@ nonisolated extension MarkdownHTML {
         )
     }()
 
-    private static let htmlTagRegex: NSRegularExpression = {
-        // swiftlint:disable:next force_try
-        try! NSRegularExpression(pattern: #"<[^>]+>"#)
-    }()
-
     // RTL Unicode ranges: Hebrew, Arabic (+ supplements), Syriac, Thaana, N'Ko, Samaritan, Mandaic
     private static let rtlRanges: [ClosedRange<UInt32>] = [
         0x0590...0x05FF, 0x0600...0x06FF, 0x0700...0x074F, 0x0750...0x077F,
@@ -70,17 +65,12 @@ nonisolated extension MarkdownHTML {
 
             if attrs.lowercased().contains("dir=") {
                 result += nsHtml.substring(with: match.range)
+            } else if let matchRange = Range(match.range, in: html),
+                      let first = firstStrongScalar(in: html, startingAt: matchRange.upperBound, closingTag: tag),
+                      isRTL(first) {
+                result += "<\(tag)\(attrs) dir=\"rtl\">"
             } else {
-                let contentStart = match.range.location + match.range.length
-                let maxLookahead = min(300, nsHtml.length - contentStart)
-                let contentPreview = nsHtml.substring(with: NSRange(location: contentStart, length: maxLookahead))
-                let plainText = stripHTMLTags(contentPreview)
-
-                if let first = firstStrongCharacter(in: plainText), isRTL(first) {
-                    result += "<\(tag)\(attrs) dir=\"rtl\">"
-                } else {
-                    result += nsHtml.substring(with: match.range)
-                }
+                result += nsHtml.substring(with: match.range)
             }
             cursor = match.range.location + match.range.length
         }
@@ -88,32 +78,64 @@ nonisolated extension MarkdownHTML {
         return result
     }
 
-    private static func stripHTMLTags(_ html: String) -> String {
-        let nsStr = html as NSString
-        return htmlTagRegex.stringByReplacingMatches(
-            in: html, range: NSRange(location: 0, length: nsStr.length), withTemplate: ""
-        )
+    private static func firstStrongScalar(
+        in html: String,
+        startingAt start: String.Index,
+        closingTag: String
+    ) -> Unicode.Scalar? {
+        let lowerTag = closingTag.lowercased()
+        let scalars = html.unicodeScalars
+        var index = start
+        var nestedSameTagDepth = 0
+        var visibleCharactersSeen = 0
+        var tagsSkipped = 0
+
+        while index < scalars.endIndex, visibleCharactersSeen < 512, tagsSkipped < 256 {
+            let scalar = scalars[index]
+            if scalar == "<" {
+                guard let tagEnd = scalars[index...].firstIndex(of: ">") else {
+                    break
+                }
+                let inner = String(scalars[scalars.index(after: index)..<tagEnd])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                if inner.hasPrefix("/") {
+                    let closingName = inner.dropFirst().prefix(while: { $0.isLetter || $0.isNumber })
+                    if closingName == lowerTag {
+                        if nestedSameTagDepth == 0 { break }
+                        nestedSameTagDepth -= 1
+                    }
+                } else {
+                    let openingName = inner.prefix(while: { $0.isLetter || $0.isNumber })
+                    if openingName == lowerTag, !inner.hasSuffix("/") {
+                        nestedSameTagDepth += 1
+                    }
+                }
+                tagsSkipped += 1
+                index = scalars.index(after: tagEnd)
+                continue
+            }
+
+            visibleCharactersSeen += 1
+            if isStrongDirectionScalar(scalar) {
+                return scalar
+            }
+            index = scalars.index(after: index)
+        }
+        return nil
     }
 
-    private static func firstStrongCharacter(in text: String) -> Character? {
-        text.first { char in
-            guard let scalar = char.unicodeScalars.first else { return false }
-            switch scalar.properties.generalCategory {
-            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter,
-                 .modifierLetter, .otherLetter, .nonspacingMark, .spacingMark, .enclosingMark:
-                return true
-            default:
-                return false
-            }
+    private static func isStrongDirectionScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter,
+             .modifierLetter, .otherLetter, .nonspacingMark, .spacingMark, .enclosingMark:
+            return true
+        default:
+            return false
         }
     }
 
-    private static func isRTL(_ char: Character) -> Bool {
-        guard let scalar = char.unicodeScalars.first else { return false }
-        return isRTL(scalar)
-    }
-
     private static func isRTL(_ scalar: Unicode.Scalar) -> Bool {
-        return rtlRanges.contains { $0.contains(scalar.value) }
+        rtlRanges.contains { $0.contains(scalar.value) }
     }
 }

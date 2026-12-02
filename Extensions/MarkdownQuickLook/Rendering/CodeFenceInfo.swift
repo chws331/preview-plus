@@ -56,11 +56,31 @@ nonisolated struct CodeFenceInfo: Equatable {
 /// Conservative content-based detection used only when a fence has no info
 /// string. Explicit fence languages always remain the source of truth.
 nonisolated enum CodeFenceLanguageDetector {
+    private static func compile(_ pattern: String) -> NSRegularExpression {
+        // swiftlint:disable:next force_try
+        try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }
+
+    private static let bashShebangRegex = compile(#"(?m)^#!.*\b(?:ba)?sh\b|^\s*\$\s+"#)
+    private static let htmlRegex = compile(#"(?m)^\s*(?:<!DOCTYPE\s+html|<html\b|<(?:div|span|section|article)\b)"#)
+    private static let hclRegex = compile(#"(?m)\b(?:resource|data|provider|variable|module)\s+"[\w-]+"(?:\s+"[\w-]+")?\s*\{|\bterraform\s*\{"#)
+    private static let swiftRegex = compile(#"\b(?:import\s+Foundation|func\s+\w+\s*\(|@main)\b|\b(?:let|var)\s+\w+\s*:\s*(?:String|Int|Bool|Double|Float)\b"#)
+    private static let cppRegex = compile(#"(?m)^\s*(?:#\s*include\s*<iostream>|(?:using\s+namespace\s+std|std::\w+|(?:cout|cin)\s*(?:<<|>>))\b)"#)
+    private static let cRegex = compile(#"(?m)^\s*(?:#\s*include\s*[<"](?:assert|ctype|errno|float|inttypes|limits|math|setjmp|signal|stdarg|stdbool|stddef|stdint|stdio|stdlib|string|time)\.h[>"]|(?:int|void)\s+main\s*\([^)]*\)\s*\{)"#)
+    private static let pythonRegex = compile(#"(?m)^\s*(?:async\s+)?def\s+\w+\s*\(|^\s*from\s+\w+[\w.]*\s+import\b|^\s*class\s+\w+\s*[:(]"#)
+    private static let sqlRegex = compile(#"\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\s+(?:TABLE|VIEW|INDEX)|WITH)\b[\s\S]*\b(?:FROM|INTO|WHERE|AS)\b"#)
+    private static let cssBlockRegex = compile(#"(?m)(?:^|\n)\s*(?:[#.]?[A-Za-z][\w-]*)\s*\{[\s\S]*:[\s\S]*\}"#)
+    private static let cssAtRuleRegex = compile(#"@(?:media|keyframes|supports)\b"#)
+    private static let jsVarRegex = compile(#"(?m)^\s*(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=\n]+)?\s*="#)
+    private static let jsSyntaxRegex = compile(#"\b(?:function\s+\w+\s*\(|console\.(?:log|error|warn)|=>)"#)
+    private static let yamlRegex = compile(#"(?m)^\s*(?:[-A-Za-z_][\w-]*):\s*(?:[^:#\n]|$)"#)
+    private static let bashCommandRegex = compile(#"(?m)^\s*(?:echo|printf|export|source|cd|mkdir|rm|cp|mv)\s+"#)
+
     static func detect(_ source: String) -> String? {
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
 
-        if matches(#"(?m)^#!.*\b(?:ba)?sh\b|^\s*\$\s+"#, in: text) {
+        if matches(bashShebangRegex, in: text) {
             return "bash"
         }
         if (text.hasPrefix("{") && text.hasSuffix("}"))
@@ -69,46 +89,44 @@ nonisolated enum CodeFenceLanguageDetector {
            (try? JSONSerialization.jsonObject(with: data)) != nil {
             return "json"
         }
-        if matches(#"(?m)^\s*(?:<!DOCTYPE\s+html|<html\b|<(?:div|span|section|article)\b)"#, in: text) {
+        if matches(htmlRegex, in: text) {
             return "html"
         }
-        if matches(#"(?m)\b(?:resource|data|provider|variable|module)\s+\"[\w-]+\"(?:\s+\"[\w-]+\")?\s*\{|\bterraform\s*\{"#, in: text) {
+        if matches(hclRegex, in: text) {
             return "hcl"
         }
-        if matches(#"\b(?:import\s+Foundation|func\s+\w+\s*\(|@main)\b|\b(?:let|var)\s+\w+\s*:\s*(?:String|Int|Bool|Double|Float)\b"#, in: text) {
+        if matches(swiftRegex, in: text) {
             return "swift"
         }
-        if matches(#"(?m)^\s*(?:#\s*include\s*<iostream>|(?:using\s+namespace\s+std|std::\w+|(?:cout|cin)\s*(?:<<|>>))\b)"#, in: text) {
+        if matches(cppRegex, in: text) {
             return "cpp"
         }
-        if matches(#"(?m)^\s*(?:#\s*include\s*[<"](?:assert|ctype|errno|float|inttypes|limits|math|setjmp|signal|stdarg|stdbool|stddef|stdint|stdio|stdlib|string|time)\.h[>"]|(?:int|void)\s+main\s*\([^)]*\)\s*\{)"#, in: text) {
+        if matches(cRegex, in: text) {
             return "c"
         }
-        if matches(#"(?m)^\s*(?:async\s+)?def\s+\w+\s*\(|^\s*from\s+\w+[\w.]*\s+import\b|^\s*class\s+\w+\s*[:(]"#, in: text) {
+        if matches(pythonRegex, in: text) {
             return "python"
         }
-        if matches(#"(?i)\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\s+(?:TABLE|VIEW|INDEX)|WITH)\b[\s\S]*\b(?:FROM|INTO|WHERE|AS)\b"#, in: text) {
+        if matches(sqlRegex, in: text) {
             return "sql"
         }
-        if matches(#"(?m)(?:^|\n)\s*(?:[#.]?[A-Za-z][\w-]*)\s*\{[\s\S]*:[\s\S]*\}"#, in: text)
-            || matches(#"@(?:media|keyframes|supports)\b"#, in: text) {
+        if matches(cssBlockRegex, in: text) || matches(cssAtRuleRegex, in: text) {
             return "css"
         }
-        if matches(#"(?m)^\s*(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=\n]+)?\s*="#, in: text)
-            || matches(#"\b(?:function\s+\w+\s*\(|console\.(?:log|error|warn)|=>)"#, in: text) {
+        if matches(jsVarRegex, in: text) || matches(jsSyntaxRegex, in: text) {
             return "javascript"
         }
-        if matches(#"(?m)^\s*(?:[-A-Za-z_][\w-]*):\s*(?:[^:#\n]|$)"#, in: text)
-            && !text.contains("{") && !text.contains(";") {
+        if matches(yamlRegex, in: text) && !text.contains("{") && !text.contains(";") {
             return "yaml"
         }
-        if matches(#"(?m)^\s*(?:echo|printf|export|source|cd|mkdir|rm|cp|mv)\s+"#, in: text) {
+        if matches(bashCommandRegex, in: text) {
             return "bash"
         }
         return nil
     }
 
-    private static func matches(_ pattern: String, in source: String) -> Bool {
-        source.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    private static func matches(_ regex: NSRegularExpression, in source: String) -> Bool {
+        let nsSource = source as NSString
+        return regex.firstMatch(in: source, range: NSRange(location: 0, length: nsSource.length)) != nil
     }
 }

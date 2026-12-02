@@ -2,28 +2,24 @@
 //  TabularDataPreviewView.swift
 //  DataQuickLook
 //
+//  Sortable grid viewer for TSV, TAB, PSV, and DSV delimited tables.
+//
 
 import AppKit
 import PreviewCore
 
 @MainActor
 final class TabularDataPreviewView: NSView {
-    private static let byteFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter
-    }()
+    private static let rowNumColumnID = NSUserInterfaceItemIdentifier("CSV.RowNum")
 
     private let headerBar = PreviewHeaderBarView()
     private let truncationBanner = TruncationBannerView()
-    private var bannerHeightConstraint: NSLayoutConstraint!
 
     private let scrollView = NSScrollView()
     private let tableView = FocusSafeTableView()
 
     private var headers: [String] = []
     private var rows: [[String]] = []
-    private var currentPalette: ResolvedThemePalette?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -37,9 +33,6 @@ final class TabularDataPreviewView: NSView {
 
     private func setupHierarchy() {
         wantsLayer = true
-
-        truncationBanner.isHidden = true
-        bannerHeightConstraint = truncationBanner.heightAnchor.constraint(equalToConstant: 0)
 
         tableView.headerView = NSTableHeaderView()
         tableView.usesAlternatingRowBackgroundColors = true
@@ -75,7 +68,6 @@ final class TabularDataPreviewView: NSView {
             truncationBanner.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
             truncationBanner.leadingAnchor.constraint(equalTo: leadingAnchor),
             truncationBanner.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bannerHeightConstraint,
 
             scrollView.topAnchor.constraint(equalTo: truncationBanner.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -84,20 +76,34 @@ final class TabularDataPreviewView: NSView {
         ])
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateNativeSurfaceColors()
+    }
+
+    private func updateNativeSurfaceColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            headerBar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        }
+        tableView.backgroundColor = .textBackgroundColor
+        scrollView.backgroundColor = .textBackgroundColor
+    }
+
     func display(
         url: URL,
         format: PreviewDataFormat,
         table: CSVTable,
         readResult: BoundedFileReadResult,
-        palette: ResolvedThemePalette
+        appearanceMode: AppearanceMode
     ) {
         headers = table.headers
         rows = table.rows
-        currentPalette = palette
         tableView.hasUserClickedInside = false
-        appearance = AppearanceMode.current.preferredNSAppearance
+        tableView.sortDescriptors = []
+        appearance = appearanceMode.preferredNSAppearance
 
-        let sizeText = Self.byteFormatter.string(fromByteCount: readResult.totalFileSize)
+        let sizeText = PreviewFormatting.fileByteFormatter.string(fromByteCount: readResult.totalFileSize)
         let dimsText = String.localizedStringWithFormat(
             PreviewPreferencesStore.localizedCore("%d rows × %d cols", comment: "CSV dimensions"),
             table.rows.count,
@@ -106,35 +112,37 @@ final class TabularDataPreviewView: NSView {
         headerBar.configure(
             badge: format.badgeTitle,
             title: url.lastPathComponent,
-            subtitle: "\(dimsText) · \(sizeText)",
-            palette: palette
+            subtitle: "\(dimsText) · \(sizeText)"
         )
+        updateNativeSurfaceColors()
 
-        layer?.backgroundColor = palette.background.cgColor
-        headerBar.layer?.backgroundColor = palette.background.cgColor
-        tableView.backgroundColor = palette.background
-        scrollView.backgroundColor = palette.background
-
-        if readResult.isTruncated || table.isTruncated {
-            if readResult.isTruncated {
-                truncationBanner.configure(displayedBytes: readResult.data.count, totalBytes: readResult.totalFileSize)
-            } else {
-                truncationBanner.configure(
-                    customMessage: String(
-                        format: PreviewPreferencesStore.localizedCore("Showing the first %d rows", comment: "Row limit banner"),
-                        table.rows.count
-                    )
+        if readResult.isTruncated {
+            truncationBanner.configure(displayedBytes: readResult.data.count, totalBytes: readResult.totalFileSize)
+            truncationBanner.setBannerVisible(true)
+        } else if table.rowsTruncated {
+            truncationBanner.configure(
+                customMessage: String.localizedStringWithFormat(
+                    PreviewPreferencesStore.localizedCore("Showing the first %d rows", comment: "Row limit banner"),
+                    table.rows.count
                 )
-            }
-            truncationBanner.isHidden = false
-            bannerHeightConstraint.isActive = false
+            )
+            truncationBanner.setBannerVisible(true)
+        } else if table.columnsTruncated {
+            truncationBanner.configure(
+                customMessage: String.localizedStringWithFormat(
+                    PreviewPreferencesStore.localizedCore("Showing the first %d columns", comment: "Column limit banner"),
+                    table.columnCount
+                )
+            )
+            truncationBanner.setBannerVisible(true)
         } else {
-            truncationBanner.isHidden = true
-            bannerHeightConstraint.isActive = true
+            truncationBanner.setBannerVisible(false)
         }
 
         rebuildColumns()
         tableView.reloadData()
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
         assert(QuickLookFirstResponderPolicy.claimsFirstResponderOnLoad == false)
     }
 
@@ -143,7 +151,7 @@ final class TabularDataPreviewView: NSView {
             tableView.removeTableColumn(column)
         }
 
-        let rowNumColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("CSV.RowNum"))
+        let rowNumColumn = NSTableColumn(identifier: Self.rowNumColumnID)
         rowNumColumn.title = "#"
         rowNumColumn.width = 48
         rowNumColumn.minWidth = 36
@@ -177,9 +185,7 @@ final class TabularDataPreviewView: NSView {
             return rows[rowIdx].joined(separator: "\t")
         }
         guard !lines.isEmpty else { return false }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        return pasteboard.setString(lines.joined(separator: "\n"), forType: .string)
+        return PreviewPasteboard.copy(lines.joined(separator: "\n"), beepOnFailure: false)
     }
 
     @objc private func copyCellAction(_ _: NSMenuItem) {
@@ -187,14 +193,12 @@ final class TabularDataPreviewView: NSView {
         let col = tableView.clickedColumn
         guard row >= 0, rows.indices.contains(row),
               col >= 0, tableView.tableColumns.indices.contains(col) else { return }
-        let colID = tableView.tableColumns[col].identifier.rawValue
-        guard colID != "CSV.RowNum",
-              colID.hasPrefix("CSV.Col."),
-              let dataCol = Int(colID.dropFirst("CSV.Col.".count)),
+        let colID = tableView.tableColumns[col].identifier
+        guard colID != Self.rowNumColumnID,
+              colID.rawValue.hasPrefix("CSV.Col."),
+              let dataCol = Int(colID.rawValue.dropFirst("CSV.Col.".count)),
               rows[row].indices.contains(dataCol) else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(rows[row][dataCol], forType: .string)
+        PreviewPasteboard.copy(rows[row][dataCol], beepOnFailure: false)
     }
 
     @objc private func copyRowAction(_ _: NSMenuItem) {
@@ -207,9 +211,7 @@ final class TabularDataPreviewView: NSView {
             return rows[idx].joined(separator: "\t")
         }
         guard !lines.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(lines.joined(separator: "\n"), forType: .string)
+        PreviewPasteboard.copy(lines.joined(separator: "\n"), beepOnFailure: false)
     }
 }
 
@@ -217,9 +219,13 @@ extension TabularDataPreviewView: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let row = tableView.clickedRow
+        let col = tableView.clickedColumn
         guard row >= 0 || !tableView.selectedRowIndexes.isEmpty else { return }
 
-        if row >= 0 && tableView.clickedColumn >= 1 {
+        if row >= 0,
+           col >= 0,
+           tableView.tableColumns.indices.contains(col),
+           tableView.tableColumns[col].identifier != Self.rowNumColumnID {
             let cellItem = NSMenuItem(
                 title: PreviewPreferencesStore.localizedCore("Copy Cell", comment: "Copy table cell"),
                 action: #selector(copyCellAction(_:)),
@@ -290,42 +296,29 @@ extension TabularDataPreviewView: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let tableColumn, rows.indices.contains(row) else { return nil }
         let id = tableColumn.identifier
-        let cell: NSTableCellView
-        let label: NSTextField
 
-        if let reused = tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView,
-           let existing = reused.textField {
-            cell = reused
-            label = existing
-        } else {
-            cell = NSTableCellView()
-            cell.identifier = id
-            label = NSTextField(labelWithString: "")
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.lineBreakMode = .byTruncatingTail
-            cell.textField = label
-            cell.addSubview(label)
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
-                label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
-                label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            ])
-        }
-
-        if id.rawValue == "CSV.RowNum" {
-            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            label.alignment = .right
-            label.textColor = .tertiaryLabelColor
-            label.stringValue = "\(row + 1)"
-            return cell
+        if id == Self.rowNumColumnID {
+            return PreviewTableCellFactory.makeTextCell(
+                identifier: id,
+                in: tableView,
+                text: "\(row + 1)",
+                font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+                textColor: .tertiaryLabelColor,
+                alignment: .right,
+                horizontalPadding: 6
+            )
         }
 
         let colIndex = Int(id.rawValue.replacingOccurrences(of: "CSV.Col.", with: "")) ?? 0
         let value = rows[row].indices.contains(colIndex) ? rows[row][colIndex] : ""
-        label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        label.alignment = .left
-        label.textColor = currentPalette?.text ?? .labelColor
-        label.stringValue = value
-        return cell
+        return PreviewTableCellFactory.makeTextCell(
+            identifier: id,
+            in: tableView,
+            text: value,
+            font: .monospacedDigitSystemFont(ofSize: 12, weight: .regular),
+            textColor: .labelColor,
+            alignment: .left,
+            horizontalPadding: 6
+        )
     }
 }

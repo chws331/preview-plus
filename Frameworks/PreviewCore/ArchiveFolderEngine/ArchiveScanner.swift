@@ -36,18 +36,15 @@ public enum ArchiveScanError: LocalizedError, Equatable, Sendable {
 }
 
 public struct ArchiveScanResult: Sendable {
-    public let format: PreviewArchiveFormat
     public let archiveFileSize: Int64
     public let rawEntries: [ArchiveRawEntry]
     public let isTruncated: Bool
 
     public init(
-        format: PreviewArchiveFormat,
         archiveFileSize: Int64,
         rawEntries: [ArchiveRawEntry],
         isTruncated: Bool
     ) {
-        self.format = format
         self.archiveFileSize = archiveFileSize
         self.rawEntries = rawEntries
         self.isTruncated = isTruncated
@@ -76,6 +73,7 @@ public enum ArchiveScanner {
         let readFree: @convention(c) (OpaquePointer?) -> CInt
         let errorString: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>?
         let hasEncryptedEntries: (@convention(c) (OpaquePointer?) -> CInt)?
+        let filterCode: (@convention(c) (OpaquePointer?, CInt) -> CInt)?
 
         let entryPathnameUTF8: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>?
         let entryPathnameWide: (@convention(c) (OpaquePointer?) -> UnsafePointer<Int32>?)?
@@ -124,6 +122,10 @@ public enum ArchiveScanner {
                 "archive_read_has_encrypted_entries",
                 as: (@convention(c) (OpaquePointer?) -> CInt).self
             )
+            let filterCode = symbol(
+                "archive_filter_code",
+                as: (@convention(c) (OpaquePointer?, CInt) -> CInt).self
+            )
             let entryPathnameWide = symbol(
                 "archive_entry_pathname_w",
                 as: (@convention(c) (OpaquePointer?) -> UnsafePointer<Int32>?).self
@@ -145,6 +147,7 @@ public enum ArchiveScanner {
                 readFree: readFree,
                 errorString: errorString,
                 hasEncryptedEntries: hasEncryptedEntries,
+                filterCode: filterCode,
                 entryPathnameUTF8: entryPathnameUTF8,
                 entryPathnameWide: entryPathnameWide,
                 entryPathname: entryPathname,
@@ -231,11 +234,15 @@ public enum ArchiveScanner {
         var cumulativeSkippedBytes: Int64 = 0
         let usesStreamingDecompressionSkip: Bool
         switch format {
-        case .tarGzip, .tarBzip2, .tarXZ, .gzip, .bzip2, .xz:
+        case .tarGzip, .tarBzip2, .tarXZ, .tarLZMA, .tarLzip, .tarCompress,
+             .gzip, .bzip2, .xz, .lzma, .lzip, .compress, .rpm:
             usesStreamingDecompressionSkip = true
-        case .zip, .rar, .sevenZip, .tar:
+        case .zip, .ipa, .apk, .aab, .jar, .war, .ear, .whl, .vsix, .xpi, .crx, .nupkg,
+             .rar, .sevenZip, .tar, .pkg, .xar, .iso, .deb, .cab, .cpio, .lha:
             usesStreamingDecompressionSkip = false
         }
+
+        var skipBuffer = usesStreamingDecompressionSkip ? [UInt8](repeating: 0, count: readBlockSize) : []
 
         while true {
             try Task.checkCancellation()
@@ -262,10 +269,12 @@ public enum ArchiveScanner {
 
             let entrySizeIsSet = lib.entrySizeIsSet(entry) != 0
             let rawEntrySize = entrySizeIsSet ? max(0, lib.entrySize(entry)) : 0
+            let fileType = lib.entryFiletype(entry) & fileTypeMask
+            var isDirEntry = fileType == directoryFileType
 
             if let path = decodeEntryPath(entry, lib: lib), !path.isEmpty {
-                let fileType = lib.entryFiletype(entry) & fileTypeMask
-                let isDir = fileType == directoryFileType || path.hasSuffix("/") || path.hasSuffix("\\")
+                let isDir = isDirEntry || path.hasSuffix("/") || path.hasSuffix("\\")
+                isDirEntry = isDir
                 let uncompressedSize: Int64? = entrySizeIsSet
                     ? rawEntrySize
                     : (isDir ? nil : 0)
@@ -278,13 +287,15 @@ public enum ArchiveScanner {
                     path: path,
                     isDirectory: isDir,
                     uncompressedSize: uncompressedSize,
-                    compressedSize: nil,
                     modifiedDate: modifiedDate,
                     isEncrypted: isEncrypted
                 ))
             }
 
             if usesStreamingDecompressionSkip {
+                if isDirEntry || (entrySizeIsSet && rawEntrySize == 0) {
+                    continue
+                }
                 if entrySizeIsSet, rawEntrySize > maxContainerSkipBytes - cumulativeSkippedBytes {
                     isTruncated = true
                     break
@@ -293,10 +304,11 @@ public enum ArchiveScanner {
                 let skipResult = try skipEntryData(
                     archive: archive,
                     lib: lib,
+                    buffer: &skipBuffer,
                     budgetRemaining: budgetRemaining
                 )
                 cumulativeSkippedBytes += skipResult.skippedBytes
-                if skipResult.budgetExceeded {
+                if skipResult.shouldStop {
                     isTruncated = true
                     break
                 }
@@ -310,7 +322,6 @@ public enum ArchiveScanner {
         }
 
         return ArchiveScanResult(
-            format: format,
             archiveFileSize: archiveFileSize,
             rawEntries: entries,
             isTruncated: isTruncated
@@ -320,17 +331,20 @@ public enum ArchiveScanner {
     private static func skipEntryData(
         archive: OpaquePointer,
         lib: LibArchiveSymbols,
+        buffer: inout [UInt8],
         budgetRemaining: Int64
-    ) throws -> (skippedBytes: Int64, budgetExceeded: Bool) {
+    ) throws -> (skippedBytes: Int64, shouldStop: Bool) {
         var skipped: Int64 = 0
-        var buffer = [UInt8](repeating: 0, count: readBlockSize)
         while true {
             try Task.checkCancellation()
             let bytesRead = buffer.withUnsafeMutableBytes { rawBuffer in
                 lib.readData(archive, rawBuffer.baseAddress, rawBuffer.count)
             }
-            if bytesRead <= 0 {
+            if bytesRead == 0 {
                 return (skipped, false)
+            }
+            if bytesRead < 0 {
+                return (skipped, true)
             }
             skipped += Int64(bytesRead)
             if skipped > budgetRemaining {
@@ -367,6 +381,11 @@ public enum ArchiveScanner {
             throw classifiedError(from: archive, lib: lib)
         }
 
+        // ARCHIVE_FILTER_NONE (0) means the input was not compressed (e.g., plain text or corrupt header).
+        if let filterCode = lib.filterCode, filterCode(archive, 0) == 0 {
+            throw ArchiveScanError.unreadableArchive("")
+        }
+
         let inferredName = PreviewTargetClassifier.inferredInnerFilename(
             for: url.lastPathComponent,
             format: format
@@ -387,20 +406,18 @@ public enum ArchiveScanner {
         if lib.entrySizeIsSet(entry) != 0 {
             measuredSize = max(0, lib.entrySize(entry))
         } else {
-            measuredSize = measureStreamSizeIfBounded(archive: archive, lib: lib)
+            measuredSize = try measureStreamSizeIfBounded(archive: archive, lib: lib)
         }
 
         let rawEntry = ArchiveRawEntry(
             path: resolvedName,
             isDirectory: false,
             uncompressedSize: measuredSize,
-            compressedSize: archiveFileSize,
             modifiedDate: modifiedDate,
             isEncrypted: (lib.entryIsEncrypted?(entry) ?? 0) != 0
         )
 
         return ArchiveScanResult(
-            format: format,
             archiveFileSize: archiveFileSize,
             rawEntries: [rawEntry],
             isTruncated: false
@@ -410,11 +427,11 @@ public enum ArchiveScanner {
     private static func measureStreamSizeIfBounded(
         archive: OpaquePointer,
         lib: LibArchiveSymbols
-    ) -> Int64? {
+    ) throws -> Int64? {
         var total: Int64 = 0
         var buffer = [UInt8](repeating: 0, count: readBlockSize)
         while true {
-            if Task.isCancelled { return nil }
+            try Task.checkCancellation()
             let bytesRead = buffer.withUnsafeMutableBytes { rawBuffer in
                 lib.readData(archive, rawBuffer.baseAddress, rawBuffer.count)
             }
@@ -422,7 +439,7 @@ public enum ArchiveScanner {
                 return total
             }
             if bytesRead < 0 {
-                return nil
+                throw classifiedError(from: archive, lib: lib)
             }
             total += Int64(bytesRead)
             if total > Int64(maxRawStreamMeasureBytes) {
@@ -439,6 +456,26 @@ public enum ArchiveScanner {
            let str = String(validatingCString: utf8Ptr),
            !str.isEmpty {
             return str.precomposedStringWithCanonicalMapping
+        }
+
+        if let rawPtr = lib.entryPathname(entry) {
+            let length = strlen(rawPtr)
+            if length > 0 {
+                let data = Data(bytes: rawPtr, count: length)
+                if let utf8 = String(data: data, encoding: .utf8), !utf8.isEmpty {
+                    return utf8.precomposedStringWithCanonicalMapping
+                }
+                let cp949 = String.Encoding(
+                    rawValue: CFStringConvertEncodingToNSStringEncoding(
+                        CFStringEncoding(CFStringEncodings.dosKorean.rawValue)
+                    )
+                )
+                for encoding in [cp949, .shiftJIS] {
+                    if let decoded = String(data: data, encoding: encoding), !decoded.isEmpty {
+                        return decoded.precomposedStringWithCanonicalMapping
+                    }
+                }
+            }
         }
 
         if let wideFn = lib.entryPathnameWide,
@@ -460,25 +497,13 @@ public enum ArchiveScanner {
             }
         }
 
-        guard let rawPtr = lib.entryPathname(entry) else {
-            return nil
-        }
-        let length = strlen(rawPtr)
-        guard length > 0 else { return nil }
-        let data = Data(bytes: rawPtr, count: length)
-
-        if let utf8 = String(data: data, encoding: .utf8) {
-            return utf8.precomposedStringWithCanonicalMapping
-        }
-
-        let cp949 = String.Encoding(
-            rawValue: CFStringConvertEncodingToNSStringEncoding(
-                CFStringEncoding(CFStringEncodings.dosKorean.rawValue)
-            )
-        )
-        for encoding in [cp949, .shiftJIS, .isoLatin1] {
-            if let decoded = String(data: data, encoding: encoding), !decoded.isEmpty {
-                return decoded.precomposedStringWithCanonicalMapping
+        if let rawPtr = lib.entryPathname(entry) {
+            let length = strlen(rawPtr)
+            if length > 0 {
+                let data = Data(bytes: rawPtr, count: length)
+                if let latin1 = String(data: data, encoding: .isoLatin1), !latin1.isEmpty {
+                    return latin1.precomposedStringWithCanonicalMapping
+                }
             }
         }
 

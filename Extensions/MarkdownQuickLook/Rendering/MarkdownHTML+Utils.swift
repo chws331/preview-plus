@@ -13,24 +13,16 @@ nonisolated extension MarkdownHTML {
     static func bundledVendorURL(_ name: String,
                                          ext: String,
                                          subdir: String) -> URL? {
-        var bundles = [Bundle.main, Bundle(for: MarkdownHTMLBundleToken.self)]
-        #if SWIFT_PACKAGE
-        // SwiftPM copies each real vendor directory at the resource root.
-        let moduleSubdir = subdir.hasPrefix("Vendor/") ? String(subdir.dropFirst(7)) : subdir
-        if let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: moduleSubdir) {
-            return url
-        }
-        bundles.append(Bundle.module)
-        #endif
+        let bundles = [Bundle.main, Bundle(for: MarkdownHTMLBundleToken.self)]
         let shortSubdir = subdir.hasPrefix("Vendor/") ? String(subdir.dropFirst(7)) : subdir
         for bundle in bundles {
+            if let url = bundle.url(forResource: name, withExtension: ext) {
+                return url
+            }
             if let url = bundle.url(forResource: name, withExtension: ext, subdirectory: subdir) {
                 return url
             }
             if let url = bundle.url(forResource: name, withExtension: ext, subdirectory: shortSubdir) {
-                return url
-            }
-            if let url = bundle.url(forResource: name, withExtension: ext) {
                 return url
             }
         }
@@ -184,6 +176,25 @@ nonisolated extension MarkdownHTML {
         return String(json.dropFirst().dropLast())
     }
 
+    static func jsonSafeScriptLiteral(_ value: String) -> String {
+        javaScriptStringLiteral(value)
+            .replacingOccurrences(of: "<", with: "\\u003C")
+            .replacingOccurrences(of: ">", with: "\\u003E")
+            .replacingOccurrences(of: "&", with: "\\u0026")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+    }
+
+    static func uniqueTokenPrefix(base: String, in text: String) -> String {
+        var prefix = base
+        var suffix = 0
+        while text.contains(prefix) {
+            suffix += 1
+            prefix = "\(base)\(suffix)X"
+        }
+        return prefix
+    }
+
     /// JavaScript expression for the element a `#fragment` link points to:
     /// a literal `id` first (footnotes carry real ids), then a GitHub-style
     /// heading slug, since headings only get synthetic `md-heading-N` ids.
@@ -231,11 +242,11 @@ nonisolated extension MarkdownHTML {
         )
     }
 
-    // Fenced code block. Group 1 = backtick run, group 2 = info string, group 3 = body.
+    // Fenced code block. Group 1 = fence marker (` or ~), group 2 = info string, group 3 = body.
     static let codeFenceRegex: NSRegularExpression = {
         // swiftlint:disable:next force_try
         try! NSRegularExpression(
-            pattern: #"(?m)^(`{3,})[ \t]*([^\n`]*)\n([\s\S]*?)\n\1[ \t]*$"#
+            pattern: #"(?m)^[ ]{0,3}(`{3,}|~{3,})[ \t]*([^\n]*)\n([\s\S]*?)\n[ ]{0,3}\1[ \t]*$"#
         )
     }()
 

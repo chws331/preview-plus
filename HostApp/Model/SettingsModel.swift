@@ -2,6 +2,8 @@
 //  SettingsModel.swift
 //  PreviewPlus
 //
+//  Shared settings model synchronized with App Group UserDefaults.
+//
 
 import AppKit
 import Observation
@@ -17,7 +19,6 @@ final class SettingsModel {
             guard !isSyncing, appearance != oldValue else { return }
             AppearanceMode.current = appearance
             NSApp.appearance = appearance.preferredNSAppearance
-            saveCurrentLookToAppliedPreset()
         }
     }
 
@@ -32,7 +33,6 @@ final class SettingsModel {
         didSet {
             guard !isSyncing, documentFont != oldValue else { return }
             DocumentFontSetting.current = documentFont
-            saveCurrentLookToAppliedPreset()
         }
     }
 
@@ -40,7 +40,6 @@ final class SettingsModel {
         didSet {
             guard !isSyncing, readerLayout != oldValue else { return }
             ReaderLayoutSetting.current = readerLayout
-            saveCurrentLookToAppliedPreset()
         }
     }
 
@@ -55,21 +54,6 @@ final class SettingsModel {
         didSet {
             guard !isSyncing, textAlignment != oldValue else { return }
             TextAlignmentSetting.current = textAlignment
-        }
-    }
-
-    var themeColors: ThemeColorsSetting {
-        didSet {
-            guard !isSyncing, themeColors != oldValue else { return }
-            ThemeColorsSetting.current = themeColors
-            saveCurrentLookToAppliedPreset()
-        }
-    }
-
-    var selectedPreset: ThemePreset {
-        didSet {
-            guard !isSyncing, selectedPreset != oldValue else { return }
-            selectedPreset.recordApplied()
         }
     }
 
@@ -101,6 +85,7 @@ final class SettingsModel {
         }
     }
 
+    @ObservationIgnored
     private var isSyncing = false
 
     private init() {
@@ -110,8 +95,6 @@ final class SettingsModel {
         self.readerLayout = ReaderLayoutSetting.current
         self.strictLineBreaks = StrictLineBreaksSetting.current
         self.textAlignment = TextAlignmentSetting.current
-        self.themeColors = ThemeColorsSetting.current
-        self.selectedPreset = ThemePreset.applied()
         self.codePreviewSettings = CodePreviewSettings.current
         self.dataPreviewSettings = DataPreviewSettings.current
         self.ignoredExtensions = IgnoredExtensionsSetting.current
@@ -128,72 +111,11 @@ final class SettingsModel {
         readerLayout = ReaderLayoutSetting.current
         strictLineBreaks = StrictLineBreaksSetting.current
         textAlignment = TextAlignmentSetting.current
-        themeColors = ThemeColorsSetting.current
-        selectedPreset = ThemePreset.applied()
         codePreviewSettings = CodePreviewSettings.current
         dataPreviewSettings = DataPreviewSettings.current
         ignoredExtensions = IgnoredExtensionsSetting.current
         limits = PreviewLimitsSetting.current
         NSApp.appearance = appearance.preferredNSAppearance
-    }
-
-    var currentLook: ThemePreset.SavedLook {
-        ThemePreset.SavedLook(
-            colors: themeColors,
-            font: documentFont,
-            layout: readerLayout,
-            appearance: appearance
-        )
-    }
-
-    var appliedPresetDefaultLook: ThemePreset.SavedLook {
-        ThemePreset.SavedLook(
-            colors: selectedPreset.setting,
-            font: selectedPreset.font,
-            layout: ReaderLayoutSetting(boldText: selectedPreset.boldText),
-            appearance: selectedPreset.requiredAppearance ?? .automatic
-        )
-    }
-
-    func applyPreset(_ preset: ThemePreset) {
-        let look = preset.restoredLook()
-        isSyncing = true
-        selectedPreset = preset
-        themeColors = look.colors
-        documentFont = look.font
-        readerLayout = look.layout
-        appearance = look.appearance
-        isSyncing = false
-
-        preset.recordApplied()
-        ThemeColorsSetting.current = look.colors
-        DocumentFontSetting.current = look.font
-        ReaderLayoutSetting.current = look.layout
-        AppearanceMode.current = look.appearance
-        NSApp.appearance = look.appearance.preferredNSAppearance
-    }
-
-    func setThemeColor(_ color: NSColor, slot: ThemeColorSlot, scheme: ThemeColorScheme) {
-        var updated = themeColors
-        updated.setColor(color, slot, scheme)
-        themeColors = updated
-    }
-
-    func resetCurrentPreset() {
-        let defaultsLook = appliedPresetDefaultLook
-        isSyncing = true
-        themeColors = defaultsLook.colors
-        documentFont = defaultsLook.font
-        readerLayout = defaultsLook.layout
-        appearance = defaultsLook.appearance
-        isSyncing = false
-
-        ThemeColorsSetting.current = defaultsLook.colors
-        DocumentFontSetting.current = defaultsLook.font
-        ReaderLayoutSetting.current = defaultsLook.layout
-        AppearanceMode.current = defaultsLook.appearance
-        selectedPreset.save(defaultsLook)
-        NSApp.appearance = defaultsLook.appearance.preferredNSAppearance
     }
 
     func resetAllSettings() {
@@ -204,15 +126,12 @@ final class SettingsModel {
         readerLayout = ReaderLayoutSetting()
         strictLineBreaks = false
         textAlignment = .automatic
-        selectedPreset = ThemePreset.defaultPreset
-        themeColors = ThemeColorsSetting()
         codePreviewSettings = CodePreviewSettings()
         dataPreviewSettings = DataPreviewSettings()
         ignoredExtensions = IgnoredExtensionsSetting()
         limits = PreviewLimitsSetting()
         isSyncing = false
 
-        ThemePreset.clearAllSavedLooks()
         ExternalLinkPolicy.reset(defaults: PreviewPreferencesStore.storageDefaults())
 
         AppearanceMode.current = appearance
@@ -221,16 +140,10 @@ final class SettingsModel {
         ReaderLayoutSetting.current = readerLayout
         StrictLineBreaksSetting.current = strictLineBreaks
         TextAlignmentSetting.current = textAlignment
-        selectedPreset.recordApplied()
-        ThemeColorsSetting.current = themeColors
         CodePreviewSettings.current = codePreviewSettings
         DataPreviewSettings.current = dataPreviewSettings
         IgnoredExtensionsSetting.current = ignoredExtensions
         PreviewLimitsSetting.current = limits
         NSApp.appearance = nil
-    }
-
-    private func saveCurrentLookToAppliedPreset() {
-        selectedPreset.save(currentLook)
     }
 }

@@ -23,11 +23,11 @@ struct FolderArchiveSettingsView: View {
                 Toggle(L("Show Hidden Files"), isOn: $model.folderPreviewSettings.showsHiddenFiles)
                 Toggle(L("Show Icon Previews"), isOn: $model.folderPreviewSettings.showsThumbnails)
                 Toggle(L("Calculate Folder Sizes"), isOn: $model.folderPreviewSettings.calculatesFolderSizes)
-                SettingsBoxDescription(L("Applies to folders and archives (ZIP, RAR, 7z, TAR, GZ, BZ2, XZ) in Finder Quick Look."))
+                SettingsBoxDescription(L("Applies to folders and archives (ZIP, RAR, 7z, TAR, IPA, APK, PKG, ISO, DEB, etc.) in Finder Quick Look."))
             }
 
             Section(L("Ignored Extensions")) {
-                IgnoreExtensionsEditorView(group: .archiveFolder, placeholder: "e.g. xz, tar.bz2")
+                IgnoreExtensionsEditorView(group: .archiveFolder, placeholder: L("e.g. xz, tar.bz2"))
             }
         }
         .formStyle(.grouped)

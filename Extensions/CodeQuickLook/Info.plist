@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ko</string>
+	</array>
 	<key>PreviewPlusAppGroupIdentifier</key>
 	<string>$(DEVELOPMENT_TEAM).app.previewplus</string>
 	<key>NSExtension</key>
@@ -24,11 +31,33 @@
 				<string>public.ruby-script</string>
 				<string>public.perl-script</string>
 				<string>public.php-script</string>
+				<string>public.bash-script</string>
+				<string>public.zsh-script</string>
+				<string>public.make-source</string>
+				<string>com.sun.java-source</string>
+				<string>com.apple.rez-source</string>
+				<string>org.iso.sql</string>
 				<string>com.netscape.javascript-source</string>
 				<string>public.css</string>
 				<string>public.xml</string>
+				<string>com.apple.xcode.entitlements-property-list</string>
 				<string>public.yaml</string>
 				<string>public.log</string>
+				<string>com.apple.log</string>
+				<string>public.mpeg-2-transport-stream</string>
+				<string>public.avchd-mpeg-2-transport-stream</string>
+				<string>com.microsoft.typescript</string>
+				<string>public.toml</string>
+				<string>com.microsoft.ini</string>
+				<string>com.apple.xcode.configsettings</string>
+				<string>public.patch-file</string>
+				<string>com.apple.xcode.projectdata</string>
+				<string>com.apple.xcode.strings-text</string>
+				<string>com.apple.metal</string>
+				<string>org.khronos.glsl-source</string>
+				<string>com.microsoft.hlsl</string>
+				<string>public.protobuf-source</string>
+				<string>org.w3.webvtt</string>
 				<string>app.previewplus.typescript</string>
 				<string>app.previewplus.go</string>
 				<string>app.previewplus.rust</string>
@@ -45,6 +74,17 @@
 				<string>app.previewplus.graphql</string>
 				<string>app.previewplus.proto</string>
 				<string>app.previewplus.diff</string>
+				<string>app.previewplus.js-extra</string>
+				<string>app.previewplus.pyi</string>
+				<string>app.previewplus.shell-extra</string>
+				<string>app.previewplus.modern-lang</string>
+				<string>app.previewplus.web-sfc</string>
+				<string>app.previewplus.dsl-schema</string>
+				<string>app.previewplus.doc-source</string>
+				<string>app.previewplus.http</string>
+				<string>app.previewplus.subtitle</string>
+				<string>app.previewplus.makefile</string>
+				<string>app.previewplus.xsl</string>
 			</array>
 			<key>QLSupportsSearchableItems</key>
 			<false/>
@@ -262,6 +302,233 @@
 			<dict>
 				<key>public.filename-extension</key>
 				<array><string>diff</string><string>patch</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>com.netscape.javascript-source</string></array>
+			<key>UTTypeDescription</key>
+			<string>JavaScript Module / JSX</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.js-extra</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>jsx</string><string>cjs</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.python-script</string></array>
+			<key>UTTypeDescription</key>
+			<string>Python Stub</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.pyi</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>pyi</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.shell-script</string></array>
+			<key>UTTypeDescription</key>
+			<string>Shell &amp; Batch Script</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.shell-extra</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>fish</string><string>ps1</string><string>bat</string><string>cmd</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.source-code</string></array>
+			<key>UTTypeDescription</key>
+			<string>Programming Language Source</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.modern-lang</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>lua</string><string>dart</string><string>scala</string><string>zig</string>
+					<string>ex</string><string>exs</string><string>erl</string><string>hs</string>
+					<string>ml</string><string>mli</string><string>clj</string><string>cljs</string>
+					<string>groovy</string><string>gradle</string><string>cmake</string>
+					<string>vim</string><string>jq</string><string>awk</string><string>wat</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.source-code</string></array>
+			<key>UTTypeDescription</key>
+			<string>Single-File Web Component</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.web-sfc</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>vue</string><string>svelte</string><string>astro</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.source-code</string></array>
+			<key>UTTypeDescription</key>
+			<string>DSL &amp; Shader Source</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.dsl-schema</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>prisma</string><string>nix</string><string>cue</string><string>sol</string><string>thrift</string><string>fbs</string><string>wgsl</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.plain-text</string></array>
+			<key>UTTypeDescription</key>
+			<string>Markup &amp; Technical Document Source</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.doc-source</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>tex</string><string>bib</string><string>rst</string><string>adoc</string><string>org</string><string>typ</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.plain-text</string></array>
+			<key>UTTypeDescription</key>
+			<string>HTTP Request File</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.http</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>http</string><string>rest</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.plain-text</string></array>
+			<key>UTTypeDescription</key>
+			<string>Subtitle &amp; Lyrics</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.subtitle</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>srt</string><string>ass</string><string>ssa</string><string>lrc</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.make-source</string><string>public.source-code</string></array>
+			<key>UTTypeDescription</key>
+			<string>Makefile</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.makefile</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>makefile</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.xml</string><string>public.plain-text</string></array>
+			<key>UTTypeDescription</key>
+			<string>XSL Stylesheet</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.xsl</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>xsl</string><string>xslt</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>com.apple.xml-property-list</string><string>public.xml</string></array>
+			<key>UTTypeDescription</key>
+			<string>Entitlements Property List</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.apple.xcode.entitlements-property-list</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>entitlements</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.plain-text</string></array>
+			<key>UTTypeDescription</key>
+			<string>Xcode Project Data</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.apple.xcode.projectdata</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>pbxproj</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.plain-text</string></array>
+			<key>UTTypeDescription</key>
+			<string>Strings Localization File</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.apple.xcode.strings-text</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>strings</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.source-code</string></array>
+			<key>UTTypeDescription</key>
+			<string>Metal Shader Source</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.apple.metal</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>metal</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.source-code</string></array>
+			<key>UTTypeDescription</key>
+			<string>GLSL Shader Source</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.khronos.glsl-source</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>glsl</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.source-code</string></array>
+			<key>UTTypeDescription</key>
+			<string>HLSL Shader Source</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.microsoft.hlsl</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>hlsl</string></array>
 			</dict>
 		</dict>
 	</array>

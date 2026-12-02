@@ -2,6 +2,21 @@
 
 All notable changes to **Preview Plus** will be documented in this file.
 
+## [0.0.4] – 2026-12-03
+
+### Added
+- **Markdown Quick Look (`MarkdownQuickLook`):** Added standalone Mermaid (`.mmd`, `.mermaid`) and Jupyter Notebook (`.ipynb`) preview rendering (`NotebookHTMLRenderer`) alongside Markdown.
+- **Quick Look Format Coverage (`ArchiveFolderQuickLook`, `CodeQuickLook`, `DataQuickLook`):** Expanded archive (`.apk`, `.lzma`, `.lz`, `.lzh`), source code (modern languages, shaders, build/config files, `.entitlements`, subtitles), and structured data (`.stringsdict`, `.psv`/`.dsv`, `.mobileprovision`/`.provisionprofile`, additional SQLite/JSON extensions) support.
+- **PreviewCore & Host App (`PreviewCore.framework`, `Preview Plus.app`):** Added shared `PreviewSharedUI.swift` helpers and split `CodeSettingsView` and `DataSettingsView`.
+
+### Changed
+- **Appearance Settings:** Removed custom Theme presets and color overrides (`ThemePreset`, `ThemeColorsSetting`, `ThemeSettingsView`, `ThemePresetCard`), retaining Appearance Mode (`Automatic` / `Light` / `Dark`) only.
+- **Markdown Bridge & UTI Declarations:** Simplified `MarkdownHTML` host bridge with JSON-safe `<script id="md-article-source" type="application/json">` delivery, exported `app.previewplus.*` Markdown/Mermaid/Notebook UTIs in `HostApp/Info.plist` (without `CFBundleDocumentTypes`), and added third-party MDX/Jupyter UTIs (`com.mdxjs.mdx`, `org.jupyter.notebook`, `com.jupyter.notebook`).
+
+### Fixed
+- **Markdown Extension Matching:** Resolved `.mdown`, `.mkd`, `.mkdn`, `.mdwn`, `.mdtxt`, `.mdtext`, and `.mdx` falling back to plain-text Quick Look preview when legacy/third-party UTIs are present.
+- **Quick Look Lifecycle & Styling:** Fixed `MarkdownQuickLook` `viewWillDisappear` copy-button state, automatic appearance sync on `didFinish`, Markdown table CJK `word-break: keep-all` selector (`table[data-source-line] :is(th, td)`), symlink/byte-cap checks in `InlineLocalAssets`, and concurrency/lifecycle bugs across extensions.
+
 ## [0.0.3] – 2026-12-02
 
 ### Changed

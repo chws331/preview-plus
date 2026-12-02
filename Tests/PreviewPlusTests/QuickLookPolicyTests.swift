@@ -63,14 +63,17 @@ struct QuickLookPolicyTests {
         #expect((preferredHeight?.priority ?? .required) < .required)
 
         host.addSubview(banner)
-        let collapse = banner.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             banner.topAnchor.constraint(equalTo: host.topAnchor),
             banner.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             banner.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            collapse,
         ])
+        banner.setBannerVisible(false)
         host.layoutSubtreeIfNeeded()
         #expect(banner.frame.height == 0)
+
+        banner.setBannerVisible(true)
+        host.layoutSubtreeIfNeeded()
+        #expect(banner.frame.height == 28)
     }
 }

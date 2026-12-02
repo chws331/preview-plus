@@ -1,9 +1,4 @@
 /* PreviewCore — Korean */
-"Folders & Archives" = "폴더 및 아카이브";
-"Markdown" = "마크다운";
-"Source Code" = "소스 코드";
-"Structured Data" = "구조화 데이터";
-
 "Automatic" = "자동";
 "Left" = "왼쪽 정렬";
 "Center" = "가운데 정렬";
@@ -70,6 +65,8 @@
 "%d tables" = "테이블 %d개";
 "No user tables found" = "사용자 테이블을 찾을 수 없음";
 "Showing the first %d rows" = "상위 %d개 행만 표시 중";
+"Showing the first %d columns" = "처음 %d개 열만 표시합니다";
+"Failed to query table." = "테이블을 조회할 수 없습니다.";
 "Tables" = "테이블";
 "Copy Value" = "값 복사";
 "Copy Key Path" = "키 경로 복사";
@@ -78,6 +75,11 @@
 "Key" = "키";
 "Type" = "유형";
 "Value" = "값";
+"{ %d keys }" = "{ %d개 키 }";
+"[ %d items ]" = "[ %d개 항목 ]";
+"<%d bytes>" = "<%d바이트>";
+"<BLOB %d bytes>" = "<BLOB %d바이트>";
+"Column %d" = "열 %d";
 "%d rows × %d cols" = "%1$d행 × %2$d열";
 "Copy Cell" = "셀 복사";
 "Copy Row (TSV)" = "행 복사 (TSV)";
@@ -86,19 +88,18 @@
 "Cancel" = "취소";
 "Open" = "열기";
 "Always Allow" = "항상 허용";
-"Copy Markdown" = "마크다운 복사";
 "Copy Markdown source to clipboard" = "마크다운 원본을 클립보드에 복사합니다";
+"Copy Mermaid source to clipboard" = "Mermaid 원본을 클립보드에 복사합니다";
+"Copy Jupyter Notebook JSON to clipboard" = "Jupyter Notebook JSON을 클립보드에 복사합니다";
 "Wrap code" = "코드 줄 바꿈";
 "Unwrap code" = "코드 줄 바꿈 해제";
 "Copy code" = "코드 복사";
 "Code copied" = "코드 복사됨";
-"Expand Table" = "표 확대";
 "KaTeX renderer is unavailable.\n\n" = "KaTeX 렌더러를 사용할 수 없습니다.\n\n";
 "Mermaid diagram" = "Mermaid 다이어그램";
 "Zoom Out" = "축소";
 "Reset zoom" = "확대/축소 재설정";
 "Zoom In" = "확대";
-"Open in Window" = "창에서 열기";
 "This diagram type is not supported." = "지원되지 않는 다이어그램 형식입니다.";
 "The diagram has a syntax error." = "다이어그램에 구문 오류가 있습니다.";
 "The diagram is not valid." = "유효하지 않은 다이어그램입니다.";
@@ -106,7 +107,11 @@
 "The diagram could not be drawn." = "다이어그램을 그릴 수 없습니다.";
 "Line %d, column %d" = "%1$d번째 줄, %2$d번째 열";
 "This diagram is empty." = "비어 있는 다이어그램입니다.";
-"Empty diagram. Click to add Mermaid source." = "빈 다이어그램입니다. 클릭하여 Mermaid 소스를 추가하세요.";
 "Mermaid renderer is unavailable.\n\n" = "Mermaid 렌더러를 사용할 수 없습니다.\n\n";
 "Footnote %d" = "각주 %d";
 "Back to reference %d" = "참조 %d(으)로 돌아가기";
+"%d cells" = "%d개 셀";
+"Showing first %1$d of %2$d cells." = "전체 %2$d개 중 처음 %1$d개 셀만 표시합니다.";
+"… [truncated]" = "… [생략됨]";
+"Notebook output image" = "노트북 출력 이미지";
+"Notebook SVG output" = "노트북 SVG 출력";

@@ -2,6 +2,8 @@
 //  CodePreviewView.swift
 //  CodeQuickLook
 //
+//  Scrollable syntax-highlighted code view with optional line-number gutter.
+//
 
 import AppKit
 import PreviewCore
@@ -10,25 +12,22 @@ import PreviewCore
 final class CodePreviewView: NSView {
     static let preferredSize = NSSize(width: 820, height: 600)
 
-    private static let byteFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter
-    }()
-
     private let headerBar = PreviewHeaderBarView()
     private let truncationBanner = TruncationBannerView()
-    private var bannerHeightConstraint: NSLayoutConstraint!
     private let wrapButton = NSButton()
     private let copyButton = NSButton()
+    private var copyFeedbackController: CopyButtonFeedbackController?
 
     private let scrollView = NSScrollView()
     private let textView: FocusSafeTextView = CodePreviewView.makeTextView()
     private var lineNumberRuler: LineNumberRulerView?
 
+    var onColorSchemeDidChange: ((PreviewColorScheme) -> Void)?
+
     private static func makeTextView() -> FocusSafeTextView {
         let textStorage = NSTextStorage()
         let layoutManager = NSLayoutManager()
+        layoutManager.allowsNonContiguousLayout = true
         textStorage.addLayoutManager(layoutManager)
         let textContainer = NSTextContainer(
             containerSize: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -46,10 +45,10 @@ final class CodePreviewView: NSView {
     }
 
     private var currentSource = ""
-    private var currentDescriptor = CodeLanguageCatalog.descriptor(forLanguageID: "text")
+    private var appearanceMode: AppearanceMode = .automatic
+    private var lastResolvedScheme: PreviewColorScheme?
     private var wrapsLines = CodePreviewSettings.current.wrapsLines
     private var showsLineNumbers = CodePreviewSettings.current.showsLineNumbers
-    private var copyFeedbackWork: DispatchWorkItem?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -72,16 +71,13 @@ final class CodePreviewView: NSView {
 
         copyButton.translatesAutoresizingMaskIntoConstraints = false
         copyButton.bezelStyle = .accessoryBarAction
-        copyButton.title = PreviewPreferencesStore.localizedCore("Copy", comment: "Copy button")
         copyButton.font = .systemFont(ofSize: 11, weight: .medium)
         copyButton.target = self
         copyButton.action = #selector(copyAll(_:))
+        copyFeedbackController = CopyButtonFeedbackController(button: copyButton)
 
         headerBar.trailingStack.addArrangedSubview(wrapButton)
         headerBar.trailingStack.addArrangedSubview(copyButton)
-
-        truncationBanner.isHidden = true
-        bannerHeightConstraint = truncationBanner.heightAnchor.constraint(equalToConstant: 0)
 
         textView.isEditable = false
         textView.isSelectable = true
@@ -125,7 +121,6 @@ final class CodePreviewView: NSView {
             truncationBanner.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
             truncationBanner.leadingAnchor.constraint(equalTo: leadingAnchor),
             truncationBanner.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bannerHeightConstraint,
 
             scrollView.topAnchor.constraint(equalTo: truncationBanner.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -134,23 +129,47 @@ final class CodePreviewView: NSView {
         ])
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateNativeSurfaceColors()
+        let resolved = appearanceMode.resolvedColorScheme(for: effectiveAppearance)
+        if appearanceMode == .automatic, let previous = lastResolvedScheme, previous != resolved {
+            lastResolvedScheme = resolved
+            onColorSchemeDidChange?(resolved)
+        }
+    }
+
+    private func updateNativeSurfaceColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            headerBar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        }
+        textView.backgroundColor = .textBackgroundColor
+        scrollView.backgroundColor = .textBackgroundColor
+        lineNumberRuler?.gutterBackgroundColor = .controlBackgroundColor
+        lineNumberRuler?.lineNumberColor = .secondaryLabelColor
+        lineNumberRuler?.separatorColor = .separatorColor
+    }
+
     func display(
         url: URL,
         source: String,
         descriptor: CodeLanguageDescriptor,
         highlightResult: CodeHighlightResult,
         readResult: BoundedFileReadResult,
-        palette: ResolvedThemePalette,
+        appearanceMode: AppearanceMode,
         settings: CodePreviewSettings
     ) {
         currentSource = source
-        currentDescriptor = descriptor
+        self.appearanceMode = appearanceMode
         wrapsLines = settings.wrapsLines
         showsLineNumbers = settings.showsLineNumbers
         textView.hasUserClickedInside = false
-        appearance = AppearanceMode.current.preferredNSAppearance
+        appearance = appearanceMode.preferredNSAppearance
+        lastResolvedScheme = appearanceMode.resolvedColorScheme(for: effectiveAppearance)
+        copyFeedbackController?.reset()
 
-        let sizeText = Self.byteFormatter.string(fromByteCount: readResult.totalFileSize)
+        let sizeText = PreviewFormatting.fileByteFormatter.string(fromByteCount: readResult.totalFileSize)
         let linesText = String.localizedStringWithFormat(
             PreviewPreferencesStore.localizedCore("%d lines", comment: "Line count"),
             highlightResult.lineCount
@@ -158,18 +177,10 @@ final class CodePreviewView: NSView {
         headerBar.configure(
             badge: descriptor.badge,
             title: url.lastPathComponent,
-            subtitle: "\(descriptor.displayName) · \(linesText) · \(sizeText)",
-            palette: palette
+            subtitle: "\(descriptor.displayName) · \(linesText) · \(sizeText)"
         )
 
-        layer?.backgroundColor = palette.background.cgColor
-        headerBar.layer?.backgroundColor = palette.background.cgColor
-        textView.backgroundColor = palette.background
-        scrollView.backgroundColor = palette.background
-
-        lineNumberRuler?.gutterBackgroundColor = palette.codeBackground
-        lineNumberRuler?.lineNumberColor = palette.secondaryText
-        lineNumberRuler?.separatorColor = palette.separator
+        updateNativeSurfaceColors()
         lineNumberRuler?.lineNumberFont = .monospacedDigitSystemFont(
             ofSize: max(10, CGFloat(settings.fontSize) - 2),
             weight: .regular
@@ -178,17 +189,27 @@ final class CodePreviewView: NSView {
 
         if readResult.isTruncated {
             truncationBanner.configure(displayedBytes: readResult.data.count, totalBytes: readResult.totalFileSize)
-            truncationBanner.isHidden = false
-            bannerHeightConstraint.isActive = false
-        } else {
-            truncationBanner.isHidden = true
-            bannerHeightConstraint.isActive = true
         }
+        truncationBanner.setBannerVisible(readResult.isTruncated)
 
         textView.textStorage?.setAttributedString(highlightResult.attributedString)
         lineNumberRuler?.updateLineIndex(for: source)
         applyWrapAndRulerState()
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
         assert(QuickLookFirstResponderPolicy.claimsFirstResponderOnLoad == false)
+    }
+
+    func updateAttributedText(_ attributedString: NSAttributedString) {
+        let origin = scrollView.contentView.bounds.origin
+        textView.textStorage?.setAttributedString(attributedString)
+        applyWrapAndRulerState()
+        scrollView.contentView.scroll(to: origin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    private func wrappedContainerWidth(for availableWidth: CGFloat) -> CGFloat {
+        max(1, availableWidth - textView.textContainerInset.width * 2)
     }
 
     private func applyWrapAndRulerState() {
@@ -207,7 +228,7 @@ final class CodePreviewView: NSView {
             textView.textContainer?.widthTracksTextView = true
             textView.frame.size.width = available.width
             textView.textContainer?.containerSize = NSSize(
-                width: available.width,
+                width: wrappedContainerWidth(for: available.width),
                 height: .greatestFiniteMagnitude
             )
         } else {
@@ -217,7 +238,7 @@ final class CodePreviewView: NSView {
             textView.textContainer?.widthTracksTextView = false
             textView.textContainer?.containerSize = NSSize(
                 width: CGFloat.greatestFiniteMagnitude,
-                height: CGFloat.greatestFiniteMagnitude
+                height: .greatestFiniteMagnitude
             )
         }
 
@@ -235,13 +256,17 @@ final class CodePreviewView: NSView {
             if abs(textView.frame.width - available.width) > 0.5 {
                 textView.frame.size.width = available.width
                 textView.textContainer?.containerSize = NSSize(
-                    width: available.width,
+                    width: wrappedContainerWidth(for: available.width),
                     height: .greatestFiniteMagnitude
                 )
                 textView.sizeToFit()
             }
-        } else if textView.frame.width < available.width || textView.frame.height < available.height {
+        } else {
             textView.sizeToFit()
+            if textView.frame.width < available.width || textView.frame.height < available.height {
+                textView.frame.size.width = max(textView.frame.width, available.width)
+                textView.frame.size.height = max(textView.frame.height, available.height)
+            }
         }
         lineNumberRuler?.needsDisplay = true
     }
@@ -259,18 +284,7 @@ final class CodePreviewView: NSView {
     }
 
     @objc private func copyAll(_ _: NSButton) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        guard pasteboard.setString(currentSource, forType: .string) else {
-            NSSound.beep()
-            return
-        }
-        copyFeedbackWork?.cancel()
-        copyButton.title = PreviewPreferencesStore.localizedCore("Copied", comment: "Copied confirmation")
-        let work = DispatchWorkItem { [weak self] in
-            self?.copyButton.title = PreviewPreferencesStore.localizedCore("Copy", comment: "Copy button")
-        }
-        copyFeedbackWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+        guard PreviewPasteboard.copy(currentSource) else { return }
+        copyFeedbackController?.triggerCopiedFeedback()
     }
 }

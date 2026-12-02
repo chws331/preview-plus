@@ -89,6 +89,7 @@ nonisolated extension MarkdownHTML {
             || /\\b(?:function\\s+\\w+\\s*\\(|console\\.(?:log|error|warn)|=>)/.test(text)) return 'javascript';
         if (/^\\s*(?:[-A-Za-z_][\\w-]*):\\s*(?:[^:#\\n]|$)/m.test(text)
             && !/[{};]/.test(text)) return 'yaml';
+        if (/^\\s*(?:echo|printf|export|source|cd|mkdir|rm|cp|mv)\\s+/im.test(text)) return 'bash';
 
         // The vendored Terraform grammar has high auto-detection relevance,
         // so only use highlight.js fallback with a curated language set.
@@ -251,7 +252,7 @@ nonisolated extension MarkdownHTML {
         return "<script>\(safeJS)</script>"
     }()
 
-    static func highlightHead(mode: VendorLoading) -> VendorEmission {
+    static var highlightHead: VendorEmission {
         guard !cachedHighlightScriptTag.isEmpty else {
             return VendorEmission()
         }
@@ -271,14 +272,11 @@ nonisolated extension MarkdownHTML {
         </script>
         """
 
-        switch mode {
-        case .inline:
-            return VendorEmission(
-                body: """
-                \(cachedHighlightScriptTag)
-                \(initScript)
-                """
-            )
-        }
+        return VendorEmission(
+            body: """
+            \(cachedHighlightScriptTag)
+            \(initScript)
+            """
+        )
     }
 }

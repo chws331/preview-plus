@@ -132,6 +132,10 @@ public enum DirectoryScanner {
               height > 0 else {
             return nil
         }
+        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        if (5...8).contains(orientation) {
+            return PixelDimensions(width: height, height: width)
+        }
         return PixelDimensions(width: width, height: height)
     }
 
@@ -160,15 +164,17 @@ public enum DirectoryScanner {
                 break
             }
 
-            guard let values = try? fileURL.resourceValues(forKeys: sizingResourceKeys) else {
-                continue
-            }
-            if values.isSymbolicLink == true {
-                continue
-            }
-            if values.isRegularFile == true {
-                if let size = values.totalFileSize ?? values.fileSize {
-                    totalBytes += Int64(size)
+            autoreleasepool {
+                guard let values = try? fileURL.resourceValues(forKeys: sizingResourceKeys) else {
+                    return
+                }
+                if values.isSymbolicLink == true {
+                    return
+                }
+                if values.isRegularFile == true {
+                    if let size = values.totalFileSize ?? values.fileSize {
+                        totalBytes = ArchiveTreeBuilder.saturatingAdd(totalBytes, Int64(size))
+                    }
                 }
             }
         }

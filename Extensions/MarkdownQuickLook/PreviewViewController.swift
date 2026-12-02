@@ -20,6 +20,7 @@ private final class CursorRegionMessageProxy: NSObject, WKScriptMessageHandler {
     }
 }
 
+@MainActor
 private final class CopyCodeMessageProxy: NSObject, WKScriptMessageHandler {
     func userContentController(
         _ userContentController: WKUserContentController,
@@ -27,9 +28,7 @@ private final class CopyCodeMessageProxy: NSObject, WKScriptMessageHandler {
     ) {
         guard message.frameInfo.isMainFrame,
               let text = message.body as? String else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        PreviewPasteboard.copy(text, beepOnFailure: false)
     }
 }
 
@@ -44,6 +43,7 @@ private final class QuickLookWebView: WKWebView {
     static let copyCodeMessageName = "mdPreviewCopyCode"
     private static let maximumVisibleCursorRegions = 4_096
     private var cursorRegions: [CursorRegion] = []
+    var onEffectiveAppearanceChanged: (() -> Void)?
 
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         let messageProxy = CursorRegionMessageProxy()
@@ -69,8 +69,15 @@ private final class QuickLookWebView: WKWebView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onEffectiveAppearanceChanged?()
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown,
+           let responder = window?.firstResponder as? NSView,
+           responder.isDescendant(of: self),
            let command = QuickLookEditingCommands.command(
                forCharactersIgnoringModifiers: event.charactersIgnoringModifiers,
                modifierFlags: event.modifierFlags.rawValue
@@ -313,12 +320,23 @@ private final class QuickLookWebView: WKWebView {
                 }
             }
 
+            for (const code of article.querySelectorAll('pre > code')) {
+                if (!isRenderable(code)) continue;
+                const range = document.createRange();
+                range.selectNodeContents(code);
+                for (const rect of range.getClientRects()) {
+                    const clipped = clipToAncestors(rect, code, article);
+                    if (!clipped) continue;
+                    cachedRegions.push(['text', ...documentRect(clipped, scrollX, scrollY)]);
+                }
+            }
+
             const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
             let node;
             while ((node = walker.nextNode())) {
                 if (!node.nodeValue || !node.nodeValue.trim()) continue;
                 const parent = node.parentElement;
-                if (!parent || parent.closest(textExclusionSelector) || !isRenderable(parent)) continue;
+                if (!parent || parent.closest('pre > code') || parent.closest(textExclusionSelector) || !isRenderable(parent)) continue;
                 const style = getComputedStyle(parent);
                 if (style.userSelect === 'none' || style.webkitUserSelect === 'none') continue;
 
@@ -371,7 +389,6 @@ private final class QuickLookWebView: WKWebView {
 
 @MainActor
 final class PreviewViewController: NSViewController, QLPreviewingController, WKNavigationDelegate {
-    private static let copyFeedbackDuration: TimeInterval = 1.0
     private static let floatingButtonMinimumWidth: CGFloat = 70
     private static let floatingButtonHeight: CGFloat = 26
     private static let floatingButtonTrailingInset: CGFloat = 12
@@ -380,11 +397,11 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
 
     private var webView: QuickLookWebView!
     private var copyButton: NSButton!
+    private var copyFeedbackController: CopyButtonFeedbackController!
     private var truncationBanner: TruncationBannerView!
-    private var bannerHeightConstraint: NSLayoutConstraint!
-    private var copyFeedbackWork: DispatchWorkItem?
     private var currentNavigation: WKNavigation?
     private var markdownSource: String?
+    private var currentAppearanceMode: AppearanceMode = .automatic
     private var isPreviewReady = false
     private var isPreviewVisible = false
     private var renderGeneration: UInt64 = 0
@@ -394,7 +411,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         let rootView = NSView()
 
         truncationBanner = TruncationBannerView(frame: .zero)
-        truncationBanner.isHidden = true
+        truncationBanner.setBannerVisible(false)
         rootView.addSubview(truncationBanner)
 
         webView = QuickLookWebView(
@@ -403,18 +420,19 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         )
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.navigationDelegate = self
+        webView.onEffectiveAppearanceChanged = { [weak self] in
+            self?.handleEffectiveAppearanceChanged()
+        }
         rootView.addSubview(webView)
 
         copyButton = makeCopyButton()
+        copyFeedbackController = CopyButtonFeedbackController(button: copyButton)
         rootView.addSubview(copyButton, positioned: .above, relativeTo: webView)
-
-        bannerHeightConstraint = truncationBanner.heightAnchor.constraint(equalToConstant: 0)
 
         NSLayoutConstraint.activate([
             truncationBanner.topAnchor.constraint(equalTo: rootView.topAnchor),
             truncationBanner.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             truncationBanner.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            bannerHeightConstraint,
 
             webView.topAnchor.constraint(equalTo: truncationBanner.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
@@ -491,45 +509,8 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
             return
         }
 
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        guard pasteboard.setString(markdownSource, forType: .string) else {
-            NSSound.beep()
-            return
-        }
-        flashCopyConfirmation()
-    }
-
-    private func flashCopyConfirmation() {
-        copyFeedbackWork?.cancel()
-        let copied = PreviewPreferencesStore.localizedCore("Copied", comment: "Quick Look copy confirmation")
-        copyButton.title = copied
-        copyButton.displayIfNeeded()
-        NSAccessibility.post(
-            element: copyButton as Any,
-            notification: .announcementRequested,
-            userInfo: [
-                .announcement: copied,
-                .priority: NSAccessibilityPriorityLevel.medium.rawValue
-            ]
-        )
-
-        let work = DispatchWorkItem { [weak self] in
-            self?.resetCopyButton()
-        }
-        copyFeedbackWork = work
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + Self.copyFeedbackDuration,
-            execute: work
-        )
-    }
-
-    private func resetCopyButton() {
-        copyFeedbackWork?.cancel()
-        copyFeedbackWork = nil
-        let copyTitle = PreviewPreferencesStore.localizedCore("Copy", comment: "Quick Look copy button")
-        copyButton.title = copyTitle
-        copyButton.setAccessibilityLabel(copyTitle)
+        guard PreviewPasteboard.copy(markdownSource) else { return }
+        copyFeedbackController.triggerCopiedFeedback()
     }
 
     override func viewWillAppear() {
@@ -543,8 +524,13 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         isPreviewVisible = false
         activeRenderTask?.cancel()
         activeRenderTask = nil
+        if currentNavigation != nil {
+            webView.stopLoading()
+            currentNavigation = nil
+            isPreviewReady = false
+        }
         copyButton.isEnabled = false
-        resetCopyButton()
+        copyFeedbackController.reset()
     }
 
     private func activatePreviewIfReady() {
@@ -553,11 +539,33 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         assert(QuickLookFirstResponderPolicy.claimsFirstResponderOnLoad == false)
     }
 
+    private func updateWebViewBackground() {
+        var resolvedColor: NSColor = .textBackgroundColor
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolvedColor = NSColor(cgColor: NSColor.textBackgroundColor.cgColor) ?? .textBackgroundColor
+        }
+        webView.underPageBackgroundColor = resolvedColor
+    }
+
+    private func syncAutomaticColorSchemeToWebView() {
+        guard currentAppearanceMode == .automatic, isPreviewReady else { return }
+        let scheme = currentAppearanceMode.resolvedColorScheme(for: view.effectiveAppearance)
+        webView.evaluateJavaScript(
+            "document.documentElement.setAttribute('data-mdp-color-scheme', '\(scheme.rawValue)');"
+        )
+    }
+
+    private func handleEffectiveAppearanceChanged() {
+        updateWebViewBackground()
+        syncAutomaticColorSchemeToWebView()
+    }
+
     func preparePreviewOfFile(at url: URL) async throws {
         assert(QuickLookFirstResponderPolicy.claimsFirstResponderOnLoad == false)
         try IgnoredExtensionsSetting.guardNotIgnored(url: url, group: .markdown)
 
-        guard PreviewTargetClassifier.classify(url: url) == .markdown else {
+        let target = PreviewTargetClassifier.classify(url: url)
+        guard target == .markdown || target == .mermaid || target == .jupyterNotebook else {
             throw CocoaError(.featureUnsupported)
         }
 
@@ -566,57 +574,118 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         let generation = renderGeneration
 
         loadViewIfNeeded()
+        markdownSource = nil
+
+        let helpKey: String
+        switch target {
+        case .mermaid:
+            helpKey = "Copy Mermaid source to clipboard"
+        case .jupyterNotebook:
+            helpKey = "Copy Jupyter Notebook JSON to clipboard"
+        default:
+            helpKey = "Copy Markdown source to clipboard"
+        }
+        copyButton.setAccessibilityHelp(
+            PreviewPreferencesStore.localizedCore(helpKey, comment: "Quick Look copy-all accessibility help")
+        )
+
+        let appearanceMode = AppearanceMode.current
+        currentAppearanceMode = appearanceMode
+        view.appearance = appearanceMode.preferredNSAppearance
+        updateWebViewBackground()
+        let colorScheme = appearanceMode.resolvedColorScheme(for: view.effectiveAppearance)
 
         let maxBytes = PreviewLimitsSetting.current.maxTextPreviewBytes
-        let appearanceMode = AppearanceMode.current
-        let colorScheme = appearanceMode.resolvedColorScheme(for: view.effectiveAppearance)
-        let themeOverrides = ThemeColorsSetting.current.markdownThemeOverrides
         let documentFont = DocumentFontSetting.current
         let readerLayout = ReaderLayoutSetting.current
         let strictLineBreaks = StrictLineBreaksSetting.current
         let textAlignment = TextAlignmentSetting.current
         let clearance = Int(Self.floatingButtonVerticalClearance)
+        let localAssetsBaseDirectory: URL? = (target == .markdown || target == .jupyterNotebook)
+            ? url.deletingLastPathComponent()
+            : nil
 
         let task = Task<(readResult: BoundedFileReadResult, text: String, renderedHTML: String), Error> {
             try await BackgroundWork.run(priority: .userInitiated) {
                 try Task.checkCancellation()
-                let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: maxBytes)
+                let readLimit = target == .jupyterNotebook ? max(maxBytes, 4 * 1024 * 1024) : maxBytes
+                let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: readLimit)
                 let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
                 try Task.checkCancellation()
 
-                let html = MarkdownHTML.render(
-                    markdown: text,
-                    allowsScroll: true,
-                    vendorLoading: .inline,
-                    colorScheme: colorScheme,
-                    themeOverrides: themeOverrides,
-                    documentFont: documentFont,
-                    readerLayout: readerLayout,
-                    strictLineBreaks: strictLineBreaks,
-                    textAlignment: textAlignment
-                ).html
-                let cleared = CopyButtonClearance.applying(
-                    to: html,
-                    vertical: clearance
-                )
+                let finalHTML: String
+                switch target {
+                case .mermaid:
+                    finalHTML = MarkdownHTML.renderMermaidDocument(
+                        source: text,
+                        allowsScroll: true,
+                        colorScheme: colorScheme,
+                        documentFont: documentFont,
+                        readerLayout: readerLayout,
+                        textAlignment: textAlignment,
+                        bottomClearance: clearance
+                    ).html
+                case .jupyterNotebook:
+                    if let rendered = try? NotebookHTMLRenderer.render(
+                        data: readResult.data,
+                        allowsScroll: true,
+                        colorScheme: colorScheme,
+                        documentFont: documentFont,
+                        readerLayout: readerLayout,
+                        strictLineBreaks: strictLineBreaks,
+                        textAlignment: textAlignment,
+                        bottomClearance: clearance,
+                        localAssetsBaseDirectory: localAssetsBaseDirectory
+                    ) {
+                        finalHTML = rendered.html
+                    } else {
+                        let fallbackBody = """
+                        <pre class="nb-raw" data-mdp-plain-output="1"><code data-hljs-done="1">\(MarkdownHTML.htmlEscape(text))</code></pre>
+                        """
+                        finalHTML = MarkdownHTML.wrapDocument(
+                            bodyHTML: fallbackBody,
+                            source: nil,
+                            containsMath: false,
+                            containsMermaid: false,
+                            containsCode: false,
+                            allowsScroll: true,
+                            contentWidth: .centered,
+                            colorScheme: colorScheme,
+                            documentFont: documentFont,
+                            readerLayout: readerLayout,
+                            textAlignment: textAlignment,
+                            bottomClearance: clearance
+                        ).html
+                    }
+                default:
+                    finalHTML = MarkdownHTML.render(
+                        markdown: text,
+                        allowsScroll: true,
+                        localAssetsBaseDirectory: localAssetsBaseDirectory,
+                        colorScheme: colorScheme,
+                        documentFont: documentFont,
+                        readerLayout: readerLayout,
+                        strictLineBreaks: strictLineBreaks,
+                        textAlignment: textAlignment,
+                        bottomClearance: clearance
+                    ).html
+                }
+
                 try Task.checkCancellation()
-                #if APP_STORE
-                let finalHTML = cleared
-                #else
-                let baseDirectory = url.deletingLastPathComponent()
-                let rewrite = InlineLocalAssets.rewriteRelativeImages(
-                    html: cleared,
-                    baseDirectory: baseDirectory,
-                    reader: InlineLocalAssets.boundedFileReader()
-                )
-                let finalHTML = InlineLocalAssets.dataURLHTML(from: rewrite)
-                #endif
                 return (readResult, text, finalHTML)
             }
         }
         activeRenderTask = task
+        defer {
+            if generation == renderGeneration {
+                activeRenderTask = nil
+            }
+        }
 
-        let payload = try await task.value
+        let payload = try await withTaskCancellationHandler(
+            operation: { try await task.value },
+            onCancel: { task.cancel() }
+        )
         try Task.checkCancellation()
         guard generation == renderGeneration else { throw CancellationError() }
 
@@ -625,11 +694,9 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
                 displayedBytes: payload.readResult.data.count,
                 totalBytes: payload.readResult.totalFileSize
             )
-            truncationBanner.isHidden = false
-            bannerHeightConstraint.isActive = false
+            truncationBanner.setBannerVisible(true)
         } else {
-            truncationBanner.isHidden = true
-            bannerHeightConstraint.isActive = true
+            truncationBanner.setBannerVisible(false)
         }
 
         preferredContentSize = NSSize(
@@ -638,7 +705,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         )
         markdownSource = payload.text
         isPreviewReady = false
-        resetCopyButton()
+        copyFeedbackController.reset()
         copyButton.isEnabled = false
         webView.clearCursorRegions()
         currentNavigation = webView.loadHTMLString(payload.renderedHTML, baseURL: nil)
@@ -648,7 +715,29 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
         guard let navigation, navigation === currentNavigation else { return }
         currentNavigation = nil
         isPreviewReady = true
+        syncAutomaticColorSchemeToWebView()
         activatePreviewIfReady()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard navigation == nil || navigation === currentNavigation else { return }
+        clearFailedNavigationState()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard navigation == nil || navigation === currentNavigation else { return }
+        clearFailedNavigationState()
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        clearFailedNavigationState()
+    }
+
+    private func clearFailedNavigationState() {
+        currentNavigation = nil
+        isPreviewReady = false
+        copyButton.isEnabled = false
+        webView.clearCursorRegions()
     }
 
     nonisolated static func pageFragment(of url: URL) -> String? {

@@ -9,9 +9,27 @@ if [[ ! -d "$APP_PATH" ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VERSION_CONFIG="$SCRIPT_DIR/../Version.xcconfig"
-EXPECTED_VER=$(grep "^MARKETING_VERSION" "$VERSION_CONFIG" | sed -E 's/^[A-Z_]+ *= *//')
-EXPECTED_BUILD=$(grep "^CURRENT_PROJECT_VERSION" "$VERSION_CONFIG" | sed -E 's/^[A-Z_]+ *= *//')
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+VERSION_CONFIG="$ROOT_DIR/Version.xcconfig"
+SECRETS_CONFIG="$ROOT_DIR/Secrets.xcconfig"
+
+read_xcconfig() {
+    local key="$1"
+    local value=""
+    for cfg in "$VERSION_CONFIG" "$SECRETS_CONFIG"; do
+        if [[ -f "$cfg" ]]; then
+            local match
+            match=$(grep -E "^[[:space:]]*${key}[[:space:]]*=" "$cfg" | tail -n 1 | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' || true)
+            if [[ -n "$match" ]]; then
+                value="$match"
+            fi
+        fi
+    done
+    echo "$value"
+}
+
+EXPECTED_VER="$(read_xcconfig MARKETING_VERSION)"
+EXPECTED_BUILD="$(read_xcconfig CURRENT_PROJECT_VERSION)"
 
 echo "=== Preview Plus Bundle Audit ==="
 echo "Bundle: $APP_PATH"
@@ -53,7 +71,13 @@ if [[ "$FRAMEWORK_COPIES" != "1" ]]; then
 fi
 echo "PASS: Exactly 1 PreviewCore.framework in Contents/Frameworks/"
 
-# 3. Verify otool -L links @rpath/PreviewCore.framework for all 4 extensions
+# 3. Verify otool -L links @rpath/PreviewCore.framework for HostApp and all 4 extensions
+HOST_BIN="$APP_PATH/Contents/MacOS/Preview Plus"
+if ! otool -L "$HOST_BIN" | grep -q "@rpath/PreviewCore.framework/Versions/A/PreviewCore"; then
+    echo "FAIL: Preview Plus.app does not link @rpath/PreviewCore.framework" >&2
+    otool -L "$HOST_BIN"
+    exit 1
+fi
 for ext in ArchiveFolderQuickLook MarkdownQuickLook CodeQuickLook DataQuickLook; do
     BIN="$APP_PATH/Contents/PlugIns/${ext}.appex/Contents/MacOS/${ext}"
     if ! otool -L "$BIN" | grep -q "@rpath/PreviewCore.framework/Versions/A/PreviewCore"; then
@@ -62,22 +86,44 @@ for ext in ArchiveFolderQuickLook MarkdownQuickLook CodeQuickLook DataQuickLook;
         exit 1
     fi
 done
-echo "PASS: All 4 extensions dynamically link @rpath/PreviewCore.framework"
+echo "PASS: Host app and all 4 extensions dynamically link @rpath/PreviewCore.framework"
 
-# 4. Vendor JS isolation (only MarkdownQuickLook.appex)
+# 4. Vendor JS isolation and forbidden metadata resource checks
 NON_MD_JS=$(find "$APP_PATH/Contents/PlugIns/ArchiveFolderQuickLook.appex" \
                  "$APP_PATH/Contents/PlugIns/CodeQuickLook.appex" \
                  "$APP_PATH/Contents/PlugIns/DataQuickLook.appex" \
                  "$APP_PATH/Contents/Frameworks" \
-                 -name "*.js" -o -name "katex*" -o -name "pele*" -o -name "highlight*" -o -name "purify*" 2>/dev/null || true)
+                 \( -name "*.js" -o -name "katex*" -o -name "pele*" -o -name "highlight*" -o -name "purify*" \) 2>/dev/null || true)
 if [[ -n "$NON_MD_JS" ]]; then
     echo "FAIL: Vendor assets leaked outside MarkdownQuickLook.appex:" >&2
     echo "$NON_MD_JS" >&2
     exit 1
 fi
-echo "PASS: Vendor JS/CSS assets isolated to MarkdownQuickLook.appex"
 
-# 5. Host Info.plist checks (no CFBundleDocumentTypes, no Sparkle, no Sentry)
+FORBIDDEN_RES=$(find "$APP_PATH" \
+    \( -iname "*LICENSE*" -o -iname "*README*" -o -name "*VERSION" -o -name "*.map" -o -name "*.d.ts" -o -name "package.json" \) \
+    ! -path "*/_CodeSignature/*" \
+    ! -path "*/Contents/Resources/Samples/*" 2>/dev/null || true)
+if [[ -n "$FORBIDDEN_RES" ]]; then
+    echo "FAIL: Non-runtime vendor/package metadata found inside bundle:" >&2
+    echo "$FORBIDDEN_RES" >&2
+    exit 1
+fi
+echo "PASS: Vendor JS/CSS assets isolated and zero non-runtime metadata files bundled"
+
+# Helper to dump and check entitlements via PlistBuddy
+ENT_TMP=$(mktemp /tmp/previewplus-ent-XXXXXX.plist)
+trap 'rm -f "$ENT_TMP"' EXIT
+
+dump_entitlements() {
+    local target="$1"
+    if ! codesign -d --entitlements :- "$target" > "$ENT_TMP" 2>/dev/null; then
+        echo "FAIL: Unable to read entitlements from $target" >&2
+        exit 1
+    fi
+}
+
+# 5. Host Info.plist & entitlements checks
 HOST_PLIST="$APP_PATH/Contents/Info.plist"
 if /usr/libexec/PlistBuddy -c "Print :CFBundleDocumentTypes" "$HOST_PLIST" >/dev/null 2>&1; then
     echo "FAIL: Host Info.plist must not declare CFBundleDocumentTypes" >&2
@@ -93,11 +139,26 @@ if [[ "$APP_VER" != "$EXPECTED_VER" || "$APP_BUILD" != "$EXPECTED_BUILD" ]]; the
     echo "FAIL: Expected version $EXPECTED_VER ($EXPECTED_BUILD), got $APP_VER ($APP_BUILD)" >&2
     exit 1
 fi
-echo "PASS: Host Info.plist clean, version $APP_VER ($APP_BUILD)"
 
-# 6. Extension Info.plist & entitlements checks
+dump_entitlements "$APP_PATH"
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$ENT_TMP" 2>/dev/null || true)" != "true" ]]; then
+    echo "FAIL: Host app missing App Sandbox entitlement" >&2
+    exit 1
+fi
+if /usr/libexec/PlistBuddy -c "Print :com.apple.security.files.user-selected.read-only" "$ENT_TMP" >/dev/null 2>&1; then
+    echo "FAIL: Host app must not carry com.apple.security.files.user-selected.read-only" >&2
+    exit 1
+fi
+if /usr/libexec/PlistBuddy -c "Print :com.apple.security.network.client" "$ENT_TMP" >/dev/null 2>&1; then
+    echo "FAIL: Host app must not carry com.apple.security.network.client" >&2
+    exit 1
+fi
+echo "PASS: Host Info.plist and entitlements clean, version $APP_VER ($APP_BUILD)"
+
+# 6. Extension Info.plist, localizations & entitlements checks
 for ext in ArchiveFolderQuickLook MarkdownQuickLook CodeQuickLook DataQuickLook; do
-    PLIST="$APP_PATH/Contents/PlugIns/${ext}.appex/Contents/Info.plist"
+    EXT_PATH="$APP_PATH/Contents/PlugIns/${ext}.appex"
+    PLIST="$EXT_PATH/Contents/Info.plist"
     if /usr/libexec/PlistBuddy -c "Print :UTExportedTypeDeclarations" "$PLIST" >/dev/null 2>&1; then
         echo "FAIL: ${ext} must use UTImportedTypeDeclarations, not UTExportedTypeDeclarations" >&2
         exit 1
@@ -108,21 +169,38 @@ for ext in ArchiveFolderQuickLook MarkdownQuickLook CodeQuickLook DataQuickLook;
         echo "FAIL: ${ext} version mismatch: $EXT_VER ($EXT_BUILD)" >&2
         exit 1
     fi
+    EXT_LOCS=$(/usr/libexec/PlistBuddy -c "Print :CFBundleLocalizations" "$PLIST" 2>/dev/null || true)
+    if ! echo "$EXT_LOCS" | grep -q "en" || ! echo "$EXT_LOCS" | grep -q "ko"; then
+        echo "FAIL: ${ext} Info.plist missing en/ko CFBundleLocalizations" >&2
+        exit 1
+    fi
 
-    ENT_OUT=$(codesign -d --entitlements :- "$APP_PATH/Contents/PlugIns/${ext}.appex" 2>/dev/null || true)
+    dump_entitlements "$EXT_PATH"
+    if [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$ENT_TMP" 2>/dev/null || true)" != "true" ]]; then
+        echo "FAIL: ${ext} missing App Sandbox entitlement" >&2
+        exit 1
+    fi
+    if ! /usr/libexec/PlistBuddy -c "Print :com.apple.security.application-groups:0" "$ENT_TMP" 2>/dev/null | grep -q "app.previewplus"; then
+        echo "FAIL: ${ext} missing App Group entitlement" >&2
+        exit 1
+    fi
     if [[ "$ext" == "MarkdownQuickLook" ]]; then
-        if ! echo "$ENT_OUT" | grep -q "com.apple.security.temporary-exception.files.absolute-path.read-only"; then
+        if ! /usr/libexec/PlistBuddy -c "Print :com.apple.security.temporary-exception.files.absolute-path.read-only" "$ENT_TMP" >/dev/null 2>&1; then
             echo "FAIL: MarkdownQuickLook missing read-only absolute-path exception" >&2
             exit 1
         fi
     else
-        if echo "$ENT_OUT" | grep -q "com.apple.security.temporary-exception.files.absolute-path.read-only"; then
+        if /usr/libexec/PlistBuddy -c "Print :com.apple.security.network.client" "$ENT_TMP" >/dev/null 2>&1; then
+            echo "FAIL: ${ext} must not carry com.apple.security.network.client" >&2
+            exit 1
+        fi
+        if /usr/libexec/PlistBuddy -c "Print :com.apple.security.temporary-exception.files.absolute-path.read-only" "$ENT_TMP" >/dev/null 2>&1; then
             echo "FAIL: ${ext} must not carry absolute-path read-only exception" >&2
             exit 1
         fi
     fi
 done
-echo "PASS: Extension Info.plist & minimal sandbox entitlements verified"
+echo "PASS: Extension Info.plist, localizations, & sandbox entitlements verified"
 
 # 7. Zero Sparkle / Sentry artifacts
 if find "$APP_PATH" -iname "*Sparkle*" -o -iname "*Sentry*" | grep -q .; then

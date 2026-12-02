@@ -2,6 +2,8 @@
 //  MarkdownSettingsView.swift
 //  PreviewPlus
 //
+//  Markdown rendering and layout settings.
+//
 
 import PreviewCore
 import SwiftUI
@@ -40,55 +42,40 @@ struct MarkdownSettingsView: View {
                 Toggle(L("Customize Layout"), isOn: $model.readerLayout.isCustomized)
 
                 Group {
-                    sliderRow(
-                        L("Line Spacing"),
+                    SettingsSliderRow(
+                        title: L("Line Spacing"),
                         value: $model.readerLayout.lineSpacing,
-                        range: ReaderLayoutSetting.lineSpacingRange
+                        range: ReaderLayoutSetting.lineSpacingRange,
+                        step: 0.05
                     ) {
                         String(format: "%.2f", $0)
                     }
-                    sliderRow(
-                        L("Character Spacing"),
+                    SettingsSliderRow(
+                        title: L("Character Spacing"),
                         value: $model.readerLayout.characterSpacingPercent,
-                        range: ReaderLayoutSetting.characterSpacingRange
+                        range: ReaderLayoutSetting.characterSpacingRange,
+                        step: 1
                     )
-                    sliderRow(
-                        L("Word Spacing"),
+                    SettingsSliderRow(
+                        title: L("Word Spacing"),
                         value: $model.readerLayout.wordSpacingPercent,
-                        range: ReaderLayoutSetting.wordSpacingRange
+                        range: ReaderLayoutSetting.wordSpacingRange,
+                        step: 1
                     )
-                    sliderRow(
-                        L("Margins"),
+                    SettingsSliderRow(
+                        title: L("Margins"),
                         value: $model.readerLayout.marginsPercent,
-                        range: ReaderLayoutSetting.marginsRange
+                        range: ReaderLayoutSetting.marginsRange,
+                        step: 1
                     )
                 }
                 .disabled(!model.readerLayout.isCustomized)
             }
 
             Section(L("Ignored Extensions")) {
-                IgnoreExtensionsEditorView(group: .markdown, placeholder: "e.g. mdx, mdtxt")
+                IgnoreExtensionsEditorView(group: .markdown, placeholder: L("e.g. mdx, mdtxt"))
             }
         }
         .formStyle(.grouped)
-    }
-
-    private func sliderRow(
-        _ title: String,
-        value: Binding<Double>,
-        range: ClosedRange<Double>,
-        display: @escaping (Double) -> String = { "\(Int($0))%" }
-    ) -> some View {
-        LabeledContent(title) {
-            HStack(spacing: 10) {
-                Slider(value: value, in: range)
-                    .labelsHidden()
-                    .frame(width: 180)
-                Text(display(value.wrappedValue))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(width: 48, alignment: .trailing)
-            }
-        }
     }
 }

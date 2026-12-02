@@ -15,11 +15,18 @@ struct CodeSyntaxHighlighterTests {
         #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/.env.production")).id == "dotenv")
         #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/main.swift")).badge == "SWIFT")
         #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/script.py")).family == .scriptHash)
+        #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/init.lua")).id == "lua")
+        #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/build.zig")).badge == "ZIG")
+        #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/App.vue")).family == .markup)
+        #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/schema.prisma")).id == "prisma")
+        #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/subtitles.srt")).family == .subtitle)
+        #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/api.http")).family == .http)
+        #expect(CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/paper.tex")).family == .latex)
     }
 
     @Test("Highlights Swift, YAML, Diff, and Log sources into attributed strings")
     func highlightsMultipleLanguages() {
-        let palette = ThemeColorsSetting().resolvedPalette(for: .light)
+        let colorScheme: PreviewColorScheme = .light
 
         let swiftSource = """
         // Greeting
@@ -31,7 +38,7 @@ struct CodeSyntaxHighlighterTests {
         let swiftResult = CodeSyntaxHighlighter.highlight(
             source: swiftSource,
             descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "swift"),
-            palette: palette,
+            colorScheme: colorScheme,
             fontSize: 13,
             tabWidth: 4
         )
@@ -46,7 +53,7 @@ struct CodeSyntaxHighlighterTests {
         let diffResult = CodeSyntaxHighlighter.highlight(
             source: diffSource,
             descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "diff"),
-            palette: palette,
+            colorScheme: colorScheme,
             fontSize: 13,
             tabWidth: 4
         )
@@ -56,31 +63,49 @@ struct CodeSyntaxHighlighterTests {
         let logResult = CodeSyntaxHighlighter.highlight(
             source: logSource,
             descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "log"),
-            palette: palette,
+            colorScheme: colorScheme,
             fontSize: 13,
             tabWidth: 4
         )
         #expect(logResult.lineCount == 2)
     }
 
-    @Test("Handles trailing newlines in line count and highlights Swift tokens")
+    @Test("Handles trailing newlines, CRLF, and highlights Swift tokens")
     func trailingNewlineLineCountAndSwiftTokens() {
-        let palette = ThemeColorsSetting().resolvedPalette(for: .light)
+        let colorScheme: PreviewColorScheme = .light
         let swift = CodeLanguageCatalog.descriptor(forLanguageID: "swift")
 
         let trailingNewline = CodeSyntaxHighlighter.highlight(
             source: "let x = 1\nprint(x)\n",
             descriptor: swift,
-            palette: palette,
+            colorScheme: colorScheme,
             fontSize: 13,
             tabWidth: 4
         )
         #expect(trailingNewline.lineCount == 2)
 
+        let crlfTrailing = CodeSyntaxHighlighter.highlight(
+            source: "let x = 1\r\nprint(x)\r\n",
+            descriptor: swift,
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        #expect(crlfTrailing.lineCount == 2)
+
+        let crlfSingle = CodeSyntaxHighlighter.highlight(
+            source: "\r\n",
+            descriptor: swift,
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        #expect(crlfSingle.lineCount == 1)
+
         let singleNewline = CodeSyntaxHighlighter.highlight(
             source: "\n",
             descriptor: swift,
-            palette: palette,
+            colorScheme: colorScheme,
             fontSize: 13,
             tabWidth: 4
         )
@@ -89,7 +114,7 @@ struct CodeSyntaxHighlighterTests {
         let empty = CodeSyntaxHighlighter.highlight(
             source: "",
             descriptor: swift,
-            palette: palette,
+            colorScheme: colorScheme,
             fontSize: 13,
             tabWidth: 4
         )
@@ -104,7 +129,7 @@ struct CodeSyntaxHighlighterTests {
         let highlighted = CodeSyntaxHighlighter.highlight(
             source: sample,
             descriptor: swift,
-            palette: palette,
+            colorScheme: colorScheme,
             fontSize: 13,
             tabWidth: 4
         )
@@ -134,20 +159,19 @@ struct CodeSyntaxHighlighterTests {
         #expect(keywordColor != nil)
         #expect(typeColor != nil)
         #expect(stringColor != nil)
-        #expect(keywordColor != palette.text)
         #expect(typeColor != keywordColor)
         #expect(stringColor != commentColor)
     }
 
     @Test("Preserves YAML hex strings containing # and Rust lifetimes")
     func yamlHexStringsAndRustLifetimes() {
-        let palette = ThemeColorsSetting().resolvedPalette(for: .light)
+        let colorScheme: PreviewColorScheme = .light
 
         let yamlSource = "color: \"#ff0000\" # comment\n"
         let yamlResult = CodeSyntaxHighlighter.highlight(
             source: yamlSource,
             descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "yaml"),
-            palette: palette,
+            colorScheme: colorScheme,
             fontSize: 13,
             tabWidth: 4
         )
@@ -170,7 +194,7 @@ struct CodeSyntaxHighlighterTests {
         let rustResult = CodeSyntaxHighlighter.highlight(
             source: rustSource,
             descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "rust"),
-            palette: palette,
+            colorScheme: colorScheme,
             fontSize: 13,
             tabWidth: 4
         )
@@ -185,8 +209,142 @@ struct CodeSyntaxHighlighterTests {
             at: rustNS.range(of: "42").location,
             effectiveRange: nil
         ) as? NSColor
-        #expect(strKeywordColor != palette.text)
-        #expect(numberColor != palette.text)
         #expect(strKeywordColor != numberColor)
+    }
+
+    @Test("Highlights subtitles, HTTP, LaTeX, Lua, Batch, and handles @/# tokens & ReDoS safely")
+    func highlightsNewFamiliesCommentsAndRegressions() {
+        let colorScheme: PreviewColorScheme = .light
+
+        let srt = """
+        1
+        00:00:01,000 --> 00:00:03,500
+        <i>Hello</i> world
+        """
+        let srtResult = CodeSyntaxHighlighter.highlight(
+            source: srt,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "srt"),
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let srtNS = srtResult.attributedString.string as NSString
+        let cueColor = srtResult.attributedString.attribute(
+            .foregroundColor,
+            at: srtNS.range(of: "00:00:01,000 --> 00:00:03,500").location,
+            effectiveRange: nil
+        ) as? NSColor
+        #expect(cueColor != nil)
+
+        let http = """
+        ### List items
+        GET https://api.example.com/{{version}}/items
+        Authorization: Bearer token
+        """
+        let httpResult = CodeSyntaxHighlighter.highlight(
+            source: http,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "http"),
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let httpNS = httpResult.attributedString.string as NSString
+        let methodColor = httpResult.attributedString.attribute(
+            .foregroundColor,
+            at: httpNS.range(of: "GET").location,
+            effectiveRange: nil
+        ) as? NSColor
+        #expect(methodColor != nil)
+
+        // Verify `#` followed by `"` in Python and `@` followed by comment/keyword in Swift
+        let swiftAt = "@MainActor func run() {}\nlet d = [\"a\": 1]\n"
+        let swiftAtResult = CodeSyntaxHighlighter.highlight(
+            source: swiftAt,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "swift"),
+            colorScheme: .dark,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let swiftAtNS = swiftAtResult.attributedString.string as NSString
+        let funcColor = swiftAtResult.attributedString.attribute(
+            .foregroundColor,
+            at: swiftAtNS.range(of: "func").location,
+            effectiveRange: nil
+        ) as? NSColor
+        let attrColor = swiftAtResult.attributedString.attribute(
+            .foregroundColor,
+            at: swiftAtNS.range(of: "@MainActor").location,
+            effectiveRange: nil
+        ) as? NSColor
+        #expect(funcColor != attrColor)
+
+        let bat = "REM hello\n:: comment\n@echo off\nset X=1\n"
+        let batResult = CodeSyntaxHighlighter.highlight(
+            source: bat,
+            descriptor: CodeLanguageCatalog.descriptor(for: URL(fileURLWithPath: "/tmp/build.bat")),
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let batNS = batResult.attributedString.string as NSString
+        let remColor = batResult.attributedString.attribute(
+            .foregroundColor,
+            at: batNS.range(of: "REM hello").location,
+            effectiveRange: nil
+        ) as? NSColor
+        let setColor = batResult.attributedString.attribute(
+            .foregroundColor,
+            at: batNS.range(of: "set").location,
+            effectiveRange: nil
+        ) as? NSColor
+        #expect(remColor != setColor)
+
+        let tex = "% comment \\$5\n\\section{Intro} $x^2$\n"
+        let texResult = CodeSyntaxHighlighter.highlight(
+            source: tex,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "latex"),
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let texNS = texResult.attributedString.string as NSString
+        let cmdColor = texResult.attributedString.attribute(
+            .foregroundColor,
+            at: texNS.range(of: "\\section").location,
+            effectiveRange: nil
+        ) as? NSColor
+        let texCommentColor = texResult.attributedString.attribute(
+            .foregroundColor,
+            at: texNS.range(of: "% comment").location,
+            effectiveRange: nil
+        ) as? NSColor
+        #expect(cmdColor != texCommentColor)
+
+        let luaResult = CodeSyntaxHighlighter.highlight(
+            source: "-- lua comment\nlocal x = 1\n",
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "lua"),
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let luaNS = luaResult.attributedString.string as NSString
+        let luaCommentColor = luaResult.attributedString.attribute(
+            .foregroundColor,
+            at: luaNS.range(of: "-- lua comment").location,
+            effectiveRange: nil
+        ) as? NSColor
+        #expect(luaCommentColor != nil)
+
+        // Pathological unclosed markup comment / string should finish quickly (no ReDoS)
+        let pathologicalXML = "<!--" + String(repeating: "-", count: 10_000) + "unclosed"
+        let start = CFAbsoluteTimeGetCurrent()
+        _ = CodeSyntaxHighlighter.highlight(
+            source: pathologicalXML,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "xml"),
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        #expect(CFAbsoluteTimeGetCurrent() - start < 1.0)
     }
 }

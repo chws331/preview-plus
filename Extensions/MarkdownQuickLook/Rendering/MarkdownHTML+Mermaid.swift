@@ -46,17 +46,6 @@ nonisolated extension MarkdownHTML {
         let resetZoom = htmlEscape(PreviewPreferencesStore.localizedCore("Reset zoom", comment: "Mermaid diagram control"))
         let zoomIn = htmlEscape(PreviewPreferencesStore.localizedCore("Zoom In", comment: "Mermaid diagram control"))
         let copy = htmlEscape(PreviewPreferencesStore.localizedCore("Copy", comment: "Mermaid diagram copy button"))
-        // The popup is app-only — `MarkdownWebView` compiles its `mermaidPopup`
-        // handler out of the Quick Look extension, so emitting the button there
-        // would leave a control that does nothing when clicked.
-        #if QUICK_LOOK_EXTENSION
-        let popupButton = ""
-        #else
-        let openWindow = htmlEscape(PreviewPreferencesStore.localizedCore("Open in Window", comment: "Mermaid diagram control"))
-        let popupButton = """
-        <button type="button" class="mermaid-hud-btn mermaid-hud-popup" data-mm-act="popup" tabindex="-1" aria-label="\(openWindow)" title="\(openWindow)"></button>
-        """
-        #endif
         for match in matches {
             rendered += nsHTML.substring(with: NSRange(
                 location: cursor,
@@ -75,7 +64,6 @@ nonisolated extension MarkdownHTML {
             </div>
             <div class="mermaid-hud-group mermaid-hud-actions">
             <button type="button" class="mermaid-hud-btn mermaid-hud-copy" data-mm-act="copy" tabindex="-1" aria-label="\(copy)" title="\(copy)"></button>
-            \(popupButton)
             </div>
             </div>
             </figure>
@@ -100,7 +88,6 @@ nonisolated extension MarkdownHTML {
         generic: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("The diagram could not be drawn.", comment: "Mermaid diagram error"))),
         position: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Line %d, column %d", comment: "Position of a Mermaid diagram error: line, then column"))),
         empty: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("This diagram is empty.", comment: "Shown for a Mermaid code block with no source"))),
-        emptyHint: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Empty diagram. Click to add Mermaid source.", comment: "Edit-mode placeholder for a Mermaid code block with no source"))),
         unavailable: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Mermaid renderer is unavailable.\n\n", comment: "Mermaid rendering error"))).trim(),
         zoomOut: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Zoom Out", comment: "Mermaid diagram control"))),
         zoomIn: \(javaScriptStringLiteral(PreviewPreferencesStore.localizedCore("Zoom In", comment: "Mermaid diagram control"))),
@@ -163,11 +150,10 @@ nonisolated extension MarkdownHTML {
     (\(mermaidWiringFunction))(\(diagramMessagesJS), async (text) => (await window.MdPreview?.copyText?.(text)) === true)
     """
 
-    /// `(messages, copyText) => { bootstrap, renderAll }`: the wiring, taking
+    /// `(messages, copyText) => { bootstrap }`: the wiring, taking
     /// its words in the shape of `diagramMessagesJS` and `copyText(text)`
     /// resolving to whether the text reached the clipboard (the app passes
-    /// the code blocks' own). The share viewer (exported by
-    /// ShareViewerKitTests) passes the reader's language and its clipboard.
+    /// the code blocks' own).
     static let mermaidWiringFunction = """
     (messages, copyText) => {
             const states = new WeakMap();
@@ -176,11 +162,9 @@ nonisolated extension MarkdownHTML {
             const genericError = messages.generic;
             const emptyDiagram = messages.empty;
             let renderCount = 0;
-            const peleColorVariables = \(diagramColorVariableNamesJS);
-            const peleStyleVariables = \(diagramStyleVariablesJS);
 
             // pele.render is synchronous, so a batch draws in one pass and
-            // announces itself once for the host's height and scroll sync.
+            // announces itself once after drawing.
             // The options are copied once per batch: copying reads the body's
             // style, which would otherwise flush per figure after each insert.
             function renderFigures(figures) {
@@ -189,17 +173,8 @@ nonisolated extension MarkdownHTML {
                 window.dispatchEvent(new Event('md-preview-mermaid-rendered'));
             }
 
-            // Rendering is viewport-driven, so pagination (print/export) must
-            // draw every remaining figure before the page is captured.
-            async function renderAll() {
-                renderFigures(document.querySelectorAll('.mermaid-figure'));
-            }
-
-            // A failed figure counts as done, so MdPreview.update keeps it
-            // while its source is unchanged and the message is never parsed
-            // as a diagram. The message goes above the source as text; the
-            // figure keeps line breaks, so a trailing one would show as a
-            // blank line, and an empty block shows the message alone.
+            // A failed figure counts as done while its source is unchanged
+            // and the error message is never parsed as a diagram.
             function showError(figure, node, message) {
                 const source = node.__mdSrc.replace(/\\s+$/, '');
                 node.textContent = source ? message + '\\n\\n' + source : message;
@@ -210,16 +185,6 @@ nonisolated extension MarkdownHTML {
             function renderOne(figure, batchOptions) {
                 const node = figure.querySelector('.mermaid');
                 if (!node || node.dataset.mmDone === '1') return;
-                if (node.dataset.mmUnavailable === '1') {
-                    // The bundle arrived after an export gave up on it: put
-                    // the source back before drawing it.
-                    delete node.dataset.mmUnavailable;
-                    node.textContent = node.__mdSrc;
-                    figure.classList.remove('mermaid-error');
-                }
-                // Pre-render source, stashed so MdPreview.update can pair
-                // unchanged diagrams with their SVGs during DOM diffs. A
-                // morph with new source clears the done flag and lands here.
                 node.__mdSrc = node.textContent;
                 if (!node.__mdSrc.trim()) {
                     showError(figure, node, emptyDiagram);
@@ -274,7 +239,6 @@ nonisolated extension MarkdownHTML {
                     figure.style.setProperty('--mm-height', vbH + 'px');
                 }
 
-                const alreadyWired = states.has(figure);
                 const state = {
                     tx: 0, ty: 0, scale: 1, min: 0.25, max: 8,
                     rect: null, raf: 0, dragging: false,
@@ -283,24 +247,6 @@ nonisolated extension MarkdownHTML {
                 };
                 states.set(figure, state);
 
-                // A figure redrawn after MdPreview.update morphed in new
-                // source keeps its listeners; only the state and HUD need
-                // resetting for the fresh SVG. Its rect is measured on first
-                // use (or by the ResizeObserver), not here, so a batch of
-                // figures does not force a layout per diagram.
-                if (alreadyWired) {
-                    apply(figure, state);
-                    return;
-                }
-
-                figure.addEventListener('pointerenter', () => {
-                    postMermaidHover(true);
-                    diagramHUD?.set(figure);
-                });
-                figure.addEventListener('pointerleave', () => {
-                    postMermaidHover(false);
-                    if (diagramHUD?.target === figure) diagramHUD.set(null);
-                });
                 figure.addEventListener('wheel', onWheel, { passive: false });
                 figure.addEventListener('pointerdown', onPointerDown);
                 figure.addEventListener('dblclick', onDoubleClick);
@@ -327,88 +273,6 @@ nonisolated extension MarkdownHTML {
                 }
             }
 
-            function postMermaidHover(value) {
-                try {
-                    window.webkit?.messageHandlers?.mdPreviewHost?.postMessage({
-                        kind: 'mermaidHover',
-                        value
-                    });
-                } catch (_) {}
-            }
-
-            \(MarkdownHTML.nativeHUDReporterJS)
-            const diagramHUD = makeNativeHUDReporter('diagramHUD', (figure) =>
-                figure.classList.contains('mermaid-error') || !figure.querySelector('.mermaid svg') ? null : {
-                    level: figure.querySelector('.mermaid-hud-level')?.textContent || '100%',
-                    popup: !!figure.querySelector('[data-mm-act="popup"]')
-                });
-            if (diagramHUD) {
-                // No focus here: the click was on the host's glass, and
-                // focusing the figure from script would draw its focus ring.
-                window.mdpDiagramHUDAction = (act, id) => {
-                    const figure = diagramHUD.block(id);
-                    if (!figure) return;
-                    runHudAction(figure, act);
-                    // After apply() has drawn the new level.
-                    requestAnimationFrame(() => diagramHUD.refresh(figure));
-                };
-                // A figure under the pointer that draws later gets its HUD then.
-                window.addEventListener('md-preview-mermaid-rendered', () => diagramHUD.refresh());
-            }
-
-            // Text of the closest heading before the figure in document
-            // order, so the popup window can carry some context instead of
-            // a title that's identical for every diagram in the document.
-            function nearestHeadingText(figure) {
-                const headings = document.querySelectorAll('h1, h2, h3, h4, h5, h6');
-                let text = '';
-                for (const h of headings) {
-                    if (h.compareDocumentPosition(figure) & Node.DOCUMENT_POSITION_FOLLOWING) {
-                        text = (h.textContent || '').trim();
-                    } else {
-                        break;
-                    }
-                }
-                return text;
-            }
-
-            // Clone without the pan/zoom transform so the popup starts with
-            // the pristine rendered diagram.
-            function openPopup(figure) {
-                const s = states.get(figure);
-                if (!s || !s.svg) return;
-                const svg = s.svg;
-                const clone = svg.cloneNode(true);
-                // Keep the style attribute: it wires Pele's --pele-* inputs
-                // into the drawing. The popup has none of this page's CSS,
-                // so carry the theme colours along, resolved to plain values
-                // (the tokens are system colours and color-mix() here).
-                const probe = document.createElement('span');
-                figure.appendChild(probe);
-                for (const name of peleColorVariables) {
-                    probe.style.color = 'var(' + name + ')';
-                    clone.style.setProperty(name, getComputedStyle(probe).color);
-                }
-                probe.remove();
-                for (const [name, value] of Object.entries(peleStyleVariables)) {
-                    clone.style.setProperty(name, value);
-                }
-                clone.style.setProperty('--pele-font',
-                    getComputedStyle(figure).getPropertyValue('--pele-font').trim());
-                clone.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-                clone.removeAttribute('width');
-                clone.removeAttribute('height');
-                clone.style.width = '100%';
-                clone.style.height = '100%';
-                try {
-                    window.webkit?.messageHandlers?.mdPreviewHost?.postMessage({
-                        kind: 'mermaidPopup',
-                        svg: clone.outerHTML,
-                        sectionTitle: nearestHeadingText(figure)
-                    });
-                } catch (_) {}
-            }
-
             function apply(figure, s) {
                 if (s.raf) return;
                 s.raf = requestAnimationFrame(() => {
@@ -416,10 +280,8 @@ nonisolated extension MarkdownHTML {
                     s.surface.style.transform = 'translate(' + s.tx + 'px,' + s.ty + 'px) scale(' + s.scale + ')';
                     const lvl = figure.querySelector('.mermaid-hud-level');
                     const level = Math.round(s.scale * 100) + '%';
-                    // A pan keeps the level: only a new one reaches the host.
                     if (lvl && lvl.textContent !== level) {
                         lvl.textContent = level;
-                        if (diagramHUD?.target === figure) diagramHUD.refresh();
                     }
                 });
             }
@@ -537,7 +399,6 @@ nonisolated extension MarkdownHTML {
                     case 'in':    step(figure, 1.25); break;
                     case 'out':   step(figure, 0.8);  break;
                     case 'reset': reset(figure);      break;
-                    case 'popup': openPopup(figure);  break;
                     case 'copy':  copySource(figure); break;
                 }
             }
@@ -563,22 +424,9 @@ nonisolated extension MarkdownHTML {
                 for (const entry of entries) cacheRect(entry.target);
             });
 
-            // The HUD in the HTML carries the words of whoever rendered it;
-            // these are the reader's (the same in the app).
-            const hudLabels = { out: messages.zoomOut, in: messages.zoomIn, reset: messages.resetZoom, copy: messages.copy };
-            function labelHud(figure) {
-                figure.querySelectorAll('.mermaid-hud [data-mm-act]').forEach((button) => {
-                    const label = hudLabels[button.dataset.mmAct];
-                    if (!label) return;
-                    button.setAttribute('aria-label', label);
-                    if (button.hasAttribute('title')) button.title = label;
-                });
-            }
-
             function bootstrap() {
                 const figures = document.querySelectorAll('.mermaid-figure');
                 if (!figures.length) return;
-                figures.forEach(labelHud);
                 const io = new IntersectionObserver((entries) => {
                     const visible = entries.filter((entry) => entry.isIntersecting).map((entry) => entry.target);
                     if (!visible.length) return;
@@ -591,10 +439,7 @@ nonisolated extension MarkdownHTML {
                 figures.forEach((f) => io.observe(f));
             }
 
-            window.MdPreview = window.MdPreview || {};
-            window.MdPreview.mermaidRenderAll = renderAll;
-
-            return { bootstrap, renderAll };
+            return { bootstrap };
         }
     """
 
@@ -605,29 +450,26 @@ nonisolated extension MarkdownHTML {
         return vendorJS.replacingOccurrences(of: "</script", with: "<\\/script", options: [.caseInsensitive])
     }()
 
-    static func mermaidScript(mode: VendorLoading) -> VendorEmission {
+    static var mermaidScript: VendorEmission {
         guard let safeVendor = cachedSafePeleVendorJS else {
             return VendorEmission(head: mermaidFallbackScript)
         }
-        switch mode {
-        case .inline:
-            return VendorEmission(
-                body: """
-                <script>
-                \(safeVendor)
+        return VendorEmission(
+            body: """
+            <script>
+            \(safeVendor)
 
-                const __mdpMermaid = \(mermaidInitWiring);
-                if (window.MdPreview && window.MdPreview.registerReapplier) {
-                    window.MdPreview.registerReapplier(__mdpMermaid.bootstrap);
-                }
-                if (document.readyState === 'loading') {
-                    document.addEventListener('DOMContentLoaded', __mdpMermaid.bootstrap, { once: true });
-                } else {
-                    __mdpMermaid.bootstrap();
-                }
-                </script>
-                """
-            )
-        }
+            const __mdpMermaid = \(mermaidInitWiring);
+            if (window.MdPreview && window.MdPreview.registerReapplier) {
+                window.MdPreview.registerReapplier(__mdpMermaid.bootstrap);
+            }
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', __mdpMermaid.bootstrap, { once: true });
+            } else {
+                __mdpMermaid.bootstrap();
+            }
+            </script>
+            """
+        )
     }
 }

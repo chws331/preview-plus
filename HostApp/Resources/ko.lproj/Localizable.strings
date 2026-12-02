@@ -2,29 +2,14 @@
 "Extensions" = "확장 관리";
 "Folders & Archives" = "폴더 및 아카이브";
 "Markdown" = "마크다운";
-"Code & Data" = "코드 및 데이터";
-"Theme" = "테마";
+"Code" = "코드";
+"Data" = "데이터";
 "General" = "일반";
 
-"theme_Original" = "오리지널";
-"theme_Quiet" = "콰이어트";
-"theme_Paper" = "페이퍼";
-"theme_Bold" = "볼드";
-"theme_Calm" = "캄";
-"theme_Focus" = "포커스";
-"theme_Graphite" = "그래파이트";
-"theme_Dusk" = "더스크";
-"theme_Midnight" = "미드나잇";
-
+"Appearance" = "화면 모드";
 "Automatic" = "자동";
 "Light" = "라이트";
 "Dark" = "다크";
-"Left" = "왼쪽 정렬";
-"Center" = "가운데 정렬";
-"Right" = "오른쪽 정렬";
-"Justified" = "양쪽 맞춤";
-"Original" = "기본 서체";
-"Monospace" = "고정폭";
 
 "Quick Look Extensions" = "Quick Look 확장";
 "Preview Plus works inside Finder when you press Space. Enable or disable individual format extensions in macOS System Settings, and fine-tune styles or ignored extensions in the sidebar." = "Preview Plus는 Finder에서 스페이스바를 누를 때 동작합니다. macOS 시스템 설정에서 형식별 확장을 켜거나 끄고, 사이드바에서 스타일과 무시할 확장자를 세밀하게 조정할 수 있습니다.";
@@ -55,7 +40,7 @@
 "Show Hidden Files" = "숨김 파일 보기";
 "Show Icon Previews" = "아이콘 미리보기 표시";
 "Calculate Folder Sizes" = "폴더 크기 계산";
-"Applies to folders and archives (ZIP, RAR, 7z, TAR, GZ, BZ2, XZ) in Finder Quick Look." = "Finder Quick Look의 폴더 및 압축 파일(ZIP, RAR, 7z, TAR, GZ, BZ2, XZ)에 적용됩니다.";
+"Applies to folders and archives (ZIP, RAR, 7z, TAR, IPA, APK, PKG, ISO, DEB, etc.) in Finder Quick Look." = "Finder Quick Look의 폴더 및 압축/패키지 파일(ZIP, RAR, 7z, TAR, IPA, APK, PKG, ISO, DEB 등)에 적용됩니다.";
 "Ignored Extensions" = "무시할 확장자";
 
 "Reading Font" = "읽기 서체";
@@ -75,31 +60,26 @@
 "Wrap Long Lines" = "긴 줄 바꿈";
 "Font Size" = "글자 크기";
 "Tab Width" = "탭 너비";
-"Ignored Code Extensions" = "무시할 코드 확장자";
-"Treat First TSV Row as Header" = "TSV 첫 행을 헤더로 처리";
+"%d spaces" = "%d칸";
+"Treat First Delimited Row as Header" = "구분자 표 첫 행을 헤더로 처리";
 "Default JSON / Plist Expand Depth: %d" = "JSON / Plist 기본 펼침 깊이: %d";
-"Ignored Data Extensions" = "무시할 데이터 확장자";
 
-"Reset Theme" = "테마 초기화";
-"Appearance" = "화면 모드";
-"Presets" = "프리셋";
-"Colors" = "색상";
-"Background" = "배경";
-"Gutter / Code Block" = "줄 번호 / 코드 블록";
-"Text" = "텍스트";
-"Accent / Link" = "강조 / 링크";
-"Theme colors are shared across Markdown, Source Code, and Data Quick Look extensions." = "테마 색상은 마크다운, 소스 코드, 데이터 Quick Look 확장에서 공통으로 사용됩니다.";
+"e.g. xz, tar.bz2" = "예: xz, tar.bz2";
+"e.g. mdx, mdtxt" = "예: mdx, mdtxt";
+"e.g. log, diff" = "예: log, diff";
+"e.g. plist, db" = "예: plist, db";
+"Remove .%@" = ".%@ 제거";
 
 "Max File Preview Size" = "최대 미리보기 파일 크기";
 "Files larger than this cap preview only the beginning to stay within Quick Look memory limits." = "이 크기를 초과하는 파일은 Quick Look 메모리 제한을 넘지 않도록 앞부분만 읽어 표시합니다.";
 "Row Limits" = "행 수 제한";
-"TSV / JSONL Max Rows: %d" = "TSV / JSONL 최대 행 수: %d";
+"Delimited / JSONL Max Rows: %d" = "구분자 표 / JSONL 최대 행 수: %d";
 "SQLite Max Rows per Table: %d" = "SQLite 테이블당 최대 행 수: %d";
 "Reset" = "초기화";
 "Reset All Preferences" = "모든 설정 초기화";
 "Reset All Preferences?" = "모든 설정을 초기화하시겠습니까?";
 "Cancel" = "취소";
-"This restores all Quick Look settings, theme customizations, and approved link schemes to their defaults." = "모든 Quick Look 설정, 테마 사용자화, 허용된 링크 스킴이 기본값으로 되돌아갑니다.";
+"This restores all Quick Look settings and approved link schemes to their defaults." = "모든 Quick Look 설정과 허용된 링크 스킴이 기본값으로 되돌아갑니다.";
 "Closing this window terminates Preview Plus completely so zero background memory is used." = "이 창을 닫으면 Preview Plus가 완전히 종료되어 백그라운드 메모리를 전혀 사용하지 않습니다.";
 
 "Add" = "추가";

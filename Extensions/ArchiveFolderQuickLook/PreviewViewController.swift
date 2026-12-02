@@ -22,6 +22,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             previewView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         ])
         view = container
+        preferredContentSize = FolderArchivePreviewView.preferredSize
     }
 
     override func viewDidDisappear() {
@@ -44,7 +45,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             preferredContentSize = FolderArchivePreviewView.preferredSize
             previewView.displayArchive(at: url, format: format)
 
-        case .markdown, .code, .data, .unsupportedPackage:
+        case .markdown, .mermaid, .jupyterNotebook, .code, .data, .unsupportedPackage:
             throw CocoaError(.featureUnsupported)
         }
     }

@@ -14,7 +14,6 @@ public enum PreviewTypography {
     public static let codeFontFamily = "ui-monospace, \"SF Mono\", Menlo, monospace"
     public static let bodyFontSize: CGFloat = 15
     public static let bodyLineHeight: CGFloat = 1.6
-    public static let themeStyleElementID = "mdp-theme-overrides"
     public static let readerLayoutStyleElementID = "mdp-reader-layout"
 }
 

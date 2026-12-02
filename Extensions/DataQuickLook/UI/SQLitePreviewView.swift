@@ -2,18 +2,14 @@
 //  SQLitePreviewView.swift
 //  DataQuickLook
 //
+//  Two-pane read-only SQLite table & schema inspector.
+//
 
 import AppKit
 import PreviewCore
 
 @MainActor
 final class SQLitePreviewView: NSView {
-    private static let byteFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter
-    }()
-
     private let headerBar = PreviewHeaderBarView()
     private let splitView = NSSplitView()
 
@@ -24,7 +20,6 @@ final class SQLitePreviewView: NSView {
     private let schemaContainer = NSView()
     private let schemaLabel = NSTextField(labelWithString: "")
     private let truncationBanner = TruncationBannerView()
-    private var bannerHeightConstraint: NSLayoutConstraint!
     private let rowsScrollView = NSScrollView()
     private let rowsTableView = FocusSafeTableView()
 
@@ -32,9 +27,9 @@ final class SQLitePreviewView: NSView {
     private var tables: [SQLiteTableInfo] = []
     private var currentQuery: SQLiteQueryResult?
     private var maxRows = 500
-    private var currentPalette: ResolvedThemePalette?
     private var queryTask: Task<Void, Never>?
     private var isApplyingProgrammaticSelection = false
+    private var needsInitialSplitPosition = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -56,6 +51,7 @@ final class SQLitePreviewView: NSView {
         splitView.translatesAutoresizingMaskIntoConstraints = false
         splitView.isVertical = true
         splitView.dividerStyle = .thin
+        splitView.delegate = self
 
         // Left: Table list
         let tableCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SQLite.TableName"))
@@ -73,7 +69,7 @@ final class SQLitePreviewView: NSView {
         tablesScrollView.autohidesScrollers = true
         tablesScrollView.borderType = .noBorder
 
-        // Right: Schema + Truncation banner + Rows grid
+        // Right: Schema + Truncation/Error banner + Rows grid
         schemaContainer.translatesAutoresizingMaskIntoConstraints = false
         schemaContainer.wantsLayer = true
 
@@ -82,6 +78,7 @@ final class SQLitePreviewView: NSView {
         schemaLabel.textColor = .secondaryLabelColor
         schemaLabel.lineBreakMode = .byTruncatingTail
         schemaLabel.isSelectable = false
+        schemaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let schemaSep = NSBox()
         schemaSep.translatesAutoresizingMaskIntoConstraints = false
@@ -89,9 +86,6 @@ final class SQLitePreviewView: NSView {
 
         schemaContainer.addSubview(schemaLabel)
         schemaContainer.addSubview(schemaSep)
-
-        truncationBanner.isHidden = true
-        bannerHeightConstraint = truncationBanner.heightAnchor.constraint(equalToConstant: 0)
 
         rowsTableView.headerView = NSTableHeaderView()
         rowsTableView.usesAlternatingRowBackgroundColors = true
@@ -133,7 +127,6 @@ final class SQLitePreviewView: NSView {
             truncationBanner.topAnchor.constraint(equalTo: schemaContainer.bottomAnchor),
             truncationBanner.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
             truncationBanner.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
-            bannerHeightConstraint,
 
             rowsScrollView.topAnchor.constraint(equalTo: truncationBanner.bottomAnchor),
             rowsScrollView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
@@ -159,24 +152,49 @@ final class SQLitePreviewView: NSView {
         ])
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateNativeSurfaceColors()
+    }
+
+    override func layout() {
+        super.layout()
+        if needsInitialSplitPosition, splitView.bounds.width > 0 {
+            needsInitialSplitPosition = false
+            splitView.setPosition(185, ofDividerAt: 0)
+        }
+    }
+
+    private func updateNativeSurfaceColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            headerBar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            schemaContainer.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        }
+        tablesListView.backgroundColor = .textBackgroundColor
+        tablesScrollView.backgroundColor = .textBackgroundColor
+        rowsTableView.backgroundColor = .textBackgroundColor
+        rowsScrollView.backgroundColor = .textBackgroundColor
+    }
+
     func display(
         url: URL,
         tables: [SQLiteTableInfo],
         initialQuery: SQLiteQueryResult?,
+        initialError: String?,
         maxRows: Int,
-        palette: ResolvedThemePalette
+        appearanceMode: AppearanceMode
     ) {
         queryTask?.cancel()
         databaseURL = url
         self.tables = tables
         self.maxRows = maxRows
-        self.currentPalette = palette
         tablesListView.hasUserClickedInside = false
         rowsTableView.hasUserClickedInside = false
-        appearance = AppearanceMode.current.preferredNSAppearance
+        appearance = appearanceMode.preferredNSAppearance
 
         let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        let sizeText = Self.byteFormatter.string(fromByteCount: fileSize)
+        let sizeText = PreviewFormatting.fileByteFormatter.string(fromByteCount: fileSize)
         let tableCountText = String.localizedStringWithFormat(
             PreviewPreferencesStore.localizedCore("%d tables", comment: "SQLite table count"),
             tables.count
@@ -185,50 +203,55 @@ final class SQLitePreviewView: NSView {
         headerBar.configure(
             badge: "SQLITE",
             title: url.lastPathComponent,
-            subtitle: "\(tableCountText) · \(sizeText)",
-            palette: palette
+            subtitle: "\(tableCountText) · \(sizeText)"
         )
-
-        layer?.backgroundColor = palette.background.cgColor
-        headerBar.layer?.backgroundColor = palette.background.cgColor
-        schemaContainer.layer?.backgroundColor = palette.codeBackground.cgColor
-        tablesListView.backgroundColor = palette.background
-        rowsTableView.backgroundColor = palette.background
+        updateNativeSurfaceColors()
 
         tablesListView.reloadData()
         if !tables.isEmpty {
             isApplyingProgrammaticSelection = true
             tablesListView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
             isApplyingProgrammaticSelection = false
-            applyQueryResult(initialQuery, for: tables[0])
+            applyQueryResult(initialQuery, errorMessage: initialError, for: tables[0])
         } else {
             schemaLabel.stringValue = PreviewPreferencesStore.localizedCore("No user tables found", comment: "Empty SQLite DB")
-            applyQueryResult(nil, for: nil)
+            schemaLabel.toolTip = nil
+            applyQueryResult(nil, errorMessage: nil, for: nil)
         }
-        splitView.setPosition(185, ofDividerAt: 0)
+
+        needsInitialSplitPosition = true
+        needsLayout = true
         assert(QuickLookFirstResponderPolicy.claimsFirstResponderOnLoad == false)
     }
 
-    private func applyQueryResult(_ result: SQLiteQueryResult?, for table: SQLiteTableInfo?) {
+    private func applyQueryResult(
+        _ result: SQLiteQueryResult?,
+        errorMessage: String?,
+        for table: SQLiteTableInfo?
+    ) {
         currentQuery = result
         if let table {
             let collapsedSQL = (table.sql ?? "").replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             schemaLabel.stringValue = collapsedSQL.isEmpty ? table.name : collapsedSQL
             schemaLabel.toolTip = table.sql
+        } else {
+            schemaLabel.toolTip = nil
         }
 
-        if let result, result.isTruncated {
+        if let errorMessage, !errorMessage.isEmpty {
+            let prefix = PreviewPreferencesStore.localizedCore("Failed to query table.", comment: "SQLite query warning")
+            truncationBanner.configure(customMessage: "\(prefix) \(errorMessage)")
+            truncationBanner.setBannerVisible(true)
+        } else if let result, result.isTruncated {
             truncationBanner.configure(
-                customMessage: String(
-                    format: PreviewPreferencesStore.localizedCore("Showing the first %d rows", comment: "Row limit banner"),
+                customMessage: String.localizedStringWithFormat(
+                    PreviewPreferencesStore.localizedCore("Showing the first %d rows", comment: "Row limit banner"),
                     result.rows.count
                 )
             )
-            truncationBanner.isHidden = false
-            bannerHeightConstraint.isActive = false
+            truncationBanner.setBannerVisible(true)
         } else {
-            truncationBanner.isHidden = true
-            bannerHeightConstraint.isActive = true
+            truncationBanner.setBannerVisible(false)
         }
 
         for col in rowsTableView.tableColumns {
@@ -246,6 +269,8 @@ final class SQLitePreviewView: NSView {
             }
         }
         rowsTableView.reloadData()
+        rowsScrollView.contentView.scroll(to: .zero)
+        rowsScrollView.reflectScrolledClipView(rowsScrollView.contentView)
     }
 
     func cancelPendingQueries() {
@@ -259,11 +284,18 @@ final class SQLitePreviewView: NSView {
         let limit = maxRows
         queryTask?.cancel()
         queryTask = Task { [weak self] in
-            let result = try? await BackgroundWork.run(priority: .userInitiated) {
-                try SQLiteReader.previewTable(named: table.name, at: url, maxRows: limit)
+            do {
+                let result = try await BackgroundWork.run(priority: .userInitiated) {
+                    try SQLiteReader.previewTable(named: table.name, at: url, maxRows: limit)
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.applyQueryResult(result, errorMessage: nil, for: table)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.applyQueryResult(nil, errorMessage: error.localizedDescription, for: table)
             }
-            guard !Task.isCancelled, let self else { return }
-            self.applyQueryResult(result, for: table)
         }
     }
 
@@ -277,9 +309,17 @@ final class SQLitePreviewView: NSView {
             return currentQuery.rows[rowIdx].map(\.displayText).joined(separator: "\t")
         }
         guard !lines.isEmpty else { return false }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        return pasteboard.setString(lines.joined(separator: "\n"), forType: .string)
+        return PreviewPasteboard.copy(lines.joined(separator: "\n"), beepOnFailure: false)
+    }
+}
+
+extension SQLitePreviewView: NSSplitViewDelegate {
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        140
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        min(280, max(140, splitView.bounds.width - 240))
     }
 }
 
@@ -303,36 +343,19 @@ extension SQLitePreviewView: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let tableColumn else { return nil }
         let id = tableColumn.identifier
-        let cell: NSTableCellView
-        let label: NSTextField
-
-        if let reused = tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView,
-           let existing = reused.textField {
-            cell = reused
-            label = existing
-        } else {
-            cell = NSTableCellView()
-            cell.identifier = id
-            label = NSTextField(labelWithString: "")
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.lineBreakMode = .byTruncatingTail
-            cell.textField = label
-            cell.addSubview(label)
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
-                label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
-                label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            ])
-        }
 
         if tableView === tablesListView {
             guard tables.indices.contains(row) else { return nil }
             let info = tables[row]
             let countSuffix = info.rowCount.map { " (\($0))" } ?? ""
-            label.font = .systemFont(ofSize: 12, weight: info.kind == "view" ? .regular : .medium)
-            label.textColor = currentPalette?.text ?? .labelColor
-            label.stringValue = "\(info.name)\(countSuffix)"
-            return cell
+            return PreviewTableCellFactory.makeTextCell(
+                identifier: id,
+                in: tableView,
+                text: "\(info.name)\(countSuffix)",
+                font: .systemFont(ofSize: 12, weight: info.kind == "view" ? .regular : .medium),
+                textColor: .labelColor,
+                horizontalPadding: 6
+            )
         }
 
         guard let currentQuery, currentQuery.rows.indices.contains(row) else { return nil }
@@ -340,20 +363,29 @@ extension SQLitePreviewView: NSTableViewDataSource, NSTableViewDelegate {
         guard currentQuery.rows[row].indices.contains(colIndex) else { return nil }
         let value = currentQuery.rows[row][colIndex]
 
+        let font: NSFont
+        let textColor: NSColor
         if value.isNull {
-            label.font = NSFontManager.shared.convert(
+            font = NSFontManager.shared.convert(
                 NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
                 toHaveTrait: .italicFontMask
             )
-            label.textColor = .tertiaryLabelColor
+            textColor = .tertiaryLabelColor
         } else if value.isBlob {
-            label.font = .monospacedSystemFont(ofSize: 11.5, weight: .medium)
-            label.textColor = currentPalette?.link ?? .secondaryLabelColor
+            font = .monospacedSystemFont(ofSize: 11.5, weight: .medium)
+            textColor = .secondaryLabelColor
         } else {
-            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-            label.textColor = currentPalette?.text ?? .labelColor
+            font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            textColor = .labelColor
         }
-        label.stringValue = value.displayText
-        return cell
+
+        return PreviewTableCellFactory.makeTextCell(
+            identifier: id,
+            in: tableView,
+            text: value.displayText,
+            font: font,
+            textColor: textColor,
+            horizontalPadding: 6
+        )
     }
 }

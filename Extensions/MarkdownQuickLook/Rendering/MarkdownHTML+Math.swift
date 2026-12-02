@@ -18,6 +18,8 @@ nonisolated extension MarkdownHTML {
         let blocks: [String]
         let blockLineCounts: [Int]
         let inlines: [String]
+        let blockTokenPrefix: String
+        let inlineTokenPrefix: String
     }
 
     struct MathRenderResult {
@@ -69,28 +71,37 @@ nonisolated extension MarkdownHTML {
     }()
 
 
-    // First alternative captures attributes+kind+index for a paragraph-wrapped block token
-    // (the common case after swift-markdown wraps the standalone token); the
-    // second captures a bare token. The wrapper is stripped in either case for
-    // block kind to keep the resulting `<div>` out of an enclosing `<p>`.
-    private static let mathTokenRegex: NSRegularExpression = {
+    private static let defaultBlockTokenPrefix = "MdPreviewMathBlock"
+    private static let defaultInlineTokenPrefix = "MdPreviewMathInline"
+    private static let defaultMathTokenRegex: NSRegularExpression = makeMathTokenRegex(
+        blockPrefix: defaultBlockTokenPrefix,
+        inlinePrefix: defaultInlineTokenPrefix
+    )
+
+    private static func makeMathTokenRegex(blockPrefix: String, inlinePrefix: String) -> NSRegularExpression {
+        let escapedBlock = NSRegularExpression.escapedPattern(for: blockPrefix)
+        let escapedInline = NSRegularExpression.escapedPattern(for: inlinePrefix)
         // swiftlint:disable:next force_try
-        try! NSRegularExpression(
-            pattern: #"<p\b([^>]*)>MdPreviewMath(Block|Inline)(\d+)Token</p>|MdPreviewMath(Block|Inline)(\d+)Token"#
+        return try! NSRegularExpression(
+            pattern: "<p\\b([^>]*)>(\(escapedBlock)|\(escapedInline))(\\d+)Token</p>|(\(escapedBlock)|\(escapedInline))(\\d+)Token"
         )
-    }()
+    }
 
     static func extractMath(from markdown: String) -> MathExtraction {
         var blocks: [String] = []
         var blockLineCounts: [Int] = []
         var inlines: [String] = []
         var protected: [String] = []
+        let protectPrefix = uniqueTokenPrefix(base: "MdPreviewProtect", in: markdown)
+        let blockPrefix = uniqueTokenPrefix(base: defaultBlockTokenPrefix, in: markdown)
+        let inlinePrefix = uniqueTokenPrefix(base: defaultInlineTokenPrefix, in: markdown)
 
         // In a valid Markdown link label, `\[` and `\]` are bracket escapes,
         // not display-math delimiters. Protect those ranges before the math
         // pass, then restore them for swift-markdown to parse normally.
         let afterLinkLabels = protectEscapedBracketsInLinks(
             in: markdown,
+            protectPrefix: protectPrefix,
             protected: &protected
         )
 
@@ -114,16 +125,16 @@ nonisolated extension MarkdownHTML {
                 let body = nsMarkdown.substring(with: match.range(at: 3))
                 blocks.append(body)
                 let fullFence = nsMarkdown.substring(with: match.range)
-                blockLineCounts.append(fullFence.count(where: \.isNewline) + 1)
                 let newlineCount = fullFence.count(where: \.isNewline)
+                blockLineCounts.append(newlineCount + 1)
                 // Keep the replacement on the opening line and preserve the
                 // original number of line breaks so later source ranges remain
                 // aligned with the editor buffer.
-                afterFences += "MdPreviewMathBlock\(blocks.count - 1)Token"
+                afterFences += "\(blockPrefix)\(blocks.count - 1)Token"
                 afterFences += String(repeating: "\n", count: newlineCount)
             } else {
                 protected.append(nsMarkdown.substring(with: match.range))
-                afterFences += "MdPreviewProtect\(protected.count - 1)Token"
+                afterFences += "\(protectPrefix)\(protected.count - 1)Token"
             }
             fenceCursor = match.range.location + match.range.length
         }
@@ -132,7 +143,7 @@ nonisolated extension MarkdownHTML {
         // Inline code spans next, so $..$ inside `` `$x$` `` is not extracted.
         let afterInlineCode = replaceFullMatches(of: inlineCodeRegex, in: afterFences) { full in
             protected.append(full)
-            return "MdPreviewProtect\(protected.count - 1)Token"
+            return "\(protectPrefix)\(protected.count - 1)Token"
         }
 
         func extractBlocks(matching regex: NSRegularExpression, from source: String) -> String {
@@ -166,7 +177,7 @@ nonisolated extension MarkdownHTML {
                 let fullMatch = nsSource.substring(with: match.range)
                 let newlineCount = fullMatch.count(where: \.isNewline)
                 blockLineCounts.append(newlineCount + 1)
-                result += "MdPreviewMathBlock\(blocks.count)Token"
+                result += "\(blockPrefix)\(blocks.count)Token"
                 result += String(repeating: "\n" + quotePrefix, count: newlineCount)
                 blocks.append(capture)
                 cursor = match.range.location + match.range.length
@@ -189,26 +200,26 @@ nonisolated extension MarkdownHTML {
             in: afterBlockMath
         ) { capture in
             defer { inlines.append(capture) }
-            return "MdPreviewMathInline\(inlines.count)Token"
+            return "\(inlinePrefix)\(inlines.count)Token"
         }
         let afterMarkdownEscapedInlineMath = replaceMatches(
             of: markdownEscapedParenthesizedInlineMathRegex,
             in: afterDollarInlineMath
         ) { capture in
             defer { inlines.append(capture) }
-            return "MdPreviewMathInline\(inlines.count)Token"
+            return "\(inlinePrefix)\(inlines.count)Token"
         }
         let afterInlineMath = replaceMatches(
             of: parenthesizedInlineMathRegex,
             in: afterMarkdownEscapedInlineMath
         ) { capture in
             defer { inlines.append(capture) }
-            return "MdPreviewMathInline\(inlines.count)Token"
+            return "\(inlinePrefix)\(inlines.count)Token"
         }
 
         let processed = restoreIndexedTokens(
             in: afterInlineMath,
-            prefix: "MdPreviewProtect",
+            prefix: protectPrefix,
             suffix: "Token",
             replacements: protected
         )
@@ -217,7 +228,9 @@ nonisolated extension MarkdownHTML {
             processedMarkdown: processed,
             blocks: blocks,
             blockLineCounts: blockLineCounts,
-            inlines: inlines
+            inlines: inlines,
+            blockTokenPrefix: blockPrefix,
+            inlineTokenPrefix: inlinePrefix
         )
     }
 
@@ -226,14 +239,15 @@ nonisolated extension MarkdownHTML {
         try! NSRegularExpression(pattern: #"^(?:[ \t]{0,3}>[ \t]?)+"#)
     }()
 
+    private static let quoteContinuationRegexes: [NSRegularExpression] = (0...32).map { depth in
+        // swiftlint:disable:next force_try
+        try! NSRegularExpression(pattern: #"\n(?:[ \t]{0,3}>[ \t]?){0,"# + String(depth) + "}")
+    }
+
     // A line break followed by up to `depth` quote markers: lazy continuation
     // lines carry none, and a `>` past the quote's depth belongs to the TeX.
     private static func quoteContinuationRegex(depth: Int) -> NSRegularExpression {
-        let clampedDepth = min(max(depth, 0), 32)
-        if let regex = try? NSRegularExpression(pattern: #"\n(?:[ \t]{0,3}>[ \t]?){0,"# + String(clampedDepth) + "}") {
-            return regex
-        }
-        return quoteMarkersRegex
+        quoteContinuationRegexes[min(max(depth, 0), 32)]
     }
 
     /// The quote markers that open the line containing `location`, or "".
@@ -249,6 +263,7 @@ nonisolated extension MarkdownHTML {
 
     private static func protectEscapedBracketsInLinks(
         in markdown: String,
+        protectPrefix: String,
         protected: inout [String]
     ) -> String {
         let nsMarkdown = markdown as NSString
@@ -275,7 +290,7 @@ nonisolated extension MarkdownHTML {
                 length: match.range.location - cursor
             ))
             protected.append(nsMarkdown.substring(with: match.range))
-            result += "MdPreviewProtect\(protected.count - 1)Token"
+            result += "\(protectPrefix)\(protected.count - 1)Token"
             cursor = match.range.location + match.range.length
         }
         result += nsMarkdown.substring(from: cursor)
@@ -288,8 +303,18 @@ nonisolated extension MarkdownHTML {
             return MathRenderResult(html: html, containsMath: false)
         }
 
+        let tokenRegex: NSRegularExpression
+        if math.blockTokenPrefix == defaultBlockTokenPrefix && math.inlineTokenPrefix == defaultInlineTokenPrefix {
+            tokenRegex = defaultMathTokenRegex
+        } else {
+            tokenRegex = makeMathTokenRegex(
+                blockPrefix: math.blockTokenPrefix,
+                inlinePrefix: math.inlineTokenPrefix
+            )
+        }
+
         let nsHtml = html as NSString
-        let matches = mathTokenRegex.matches(
+        let matches = tokenRegex.matches(
             in: html,
             range: NSRange(location: 0, length: nsHtml.length)
         )
@@ -304,7 +329,7 @@ nonisolated extension MarkdownHTML {
             let wrapped = match.range(at: 2).location != NSNotFound
             let kindRange = wrapped ? match.range(at: 2) : match.range(at: 4)
             let indexRange = wrapped ? match.range(at: 3) : match.range(at: 5)
-            let isBlock = nsHtml.substring(with: kindRange) == "Block"
+            let isBlock = nsHtml.substring(with: kindRange) == math.blockTokenPrefix
             let index = Int(nsHtml.substring(with: indexRange)) ?? 0
             let extracted = isBlock ? math.blocks : math.inlines
             // Source text can spell a token; only indices we produced are math.

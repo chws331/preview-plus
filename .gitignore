@@ -15,3 +15,5 @@ Secrets.xcconfig
 .DS_Store
 *.swp
 *~
+*.profraw
+TestFiles/

@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ko</string>
+	</array>
 	<key>PreviewPlusAppGroupIdentifier</key>
 	<string>$(DEVELOPMENT_TEAM).app.previewplus</string>
 	<key>NSExtension</key>
@@ -11,12 +18,19 @@
 			<key>QLSupportedContentTypes</key>
 			<array>
 				<string>public.json</string>
+				<string>public.geojson</string>
 				<string>app.previewplus.jsonc</string>
+				<string>app.previewplus.json-extra</string>
 				<string>app.previewplus.jsonl</string>
+				<string>public.ndjson</string>
 				<string>com.apple.property-list</string>
 				<string>com.apple.xml-property-list</string>
 				<string>com.apple.binary-property-list</string>
+				<string>com.apple.xcode.strings-dictionary</string>
+				<string>com.apple.mobileprovision</string>
+				<string>com.apple.provisionprofile</string>
 				<string>public.tab-separated-values-text</string>
+				<string>app.previewplus.delimited</string>
 				<string>app.previewplus.sqlite</string>
 			</array>
 			<key>QLSupportsSearchableItems</key>
@@ -52,7 +66,7 @@
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
-				<array><string>jsonl</string><string>ndjson</string></array>
+				<array><string>jsonl</string></array>
 			</dict>
 		</dict>
 		<dict>
@@ -65,7 +79,49 @@
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
-				<array><string>sqlite</string><string>sqlite3</string><string>db</string><string>db3</string></array>
+				<array>
+					<string>sqlite</string><string>sqlite3</string><string>db</string><string>db3</string>
+					<string>gpkg</string><string>mbtiles</string><string>sqlitedb</string><string>s3db</string><string>sl3</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.json</string></array>
+			<key>UTTypeDescription</key>
+			<string>JSON-Based Data</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.json-extra</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>har</string><string>topojson</string><string>avsc</string><string>resolved</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.plain-text</string></array>
+			<key>UTTypeDescription</key>
+			<string>Delimited Table</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.previewplus.delimited</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>tab</string><string>psv</string><string>dsv</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array><string>com.apple.xml-property-list</string><string>com.apple.property-list</string></array>
+			<key>UTTypeDescription</key>
+			<string>Strings Dictionary Property List</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.apple.xcode.strings-dictionary</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>stringsdict</string></array>
 			</dict>
 		</dict>
 	</array>

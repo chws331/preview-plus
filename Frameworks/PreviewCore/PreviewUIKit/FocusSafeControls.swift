@@ -2,8 +2,38 @@
 //  FocusSafeControls.swift
 //  PreviewCore
 //
+//  AppKit controls that decline initial first-responder focus in Quick Look,
+//  plus shared banner and header bar views.
+//
 
 import AppKit
+
+@MainActor
+private func handleFocusSafeKeyEquivalent(
+    for view: NSView,
+    hasUserClickedInside: Bool,
+    event: NSEvent,
+    onSelectAll: () -> Void,
+    onCopy: () -> Bool
+) -> Bool {
+    guard hasUserClickedInside,
+          view.window?.firstResponder === view,
+          event.type == .keyDown,
+          let command = QuickLookEditingCommands.command(
+              forCharactersIgnoringModifiers: event.charactersIgnoringModifiers,
+              modifierFlags: event.modifierFlags.rawValue
+          ) else {
+        return false
+    }
+
+    switch command {
+    case .selectAll:
+        onSelectAll()
+        return true
+    case .copy:
+        return onCopy()
+    }
+}
 
 @MainActor
 public final class FocusSafeOutlineView: NSOutlineView {
@@ -26,23 +56,14 @@ public final class FocusSafeOutlineView: NSOutlineView {
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard hasUserClickedInside,
-              event.type == .keyDown,
-              let command = QuickLookEditingCommands.command(
-                  forCharactersIgnoringModifiers: event.charactersIgnoringModifiers,
-                  modifierFlags: event.modifierFlags.rawValue
-              ) else {
-            return super.performKeyEquivalent(with: event)
-        }
-
-        switch command {
-        case .selectAll:
-            selectAll(nil)
+        if handleFocusSafeKeyEquivalent(
+            for: self,
+            hasUserClickedInside: hasUserClickedInside,
+            event: event,
+            onSelectAll: { selectAll(nil) },
+            onCopy: { onCopyShortcut?() ?? false }
+        ) {
             return true
-        case .copy:
-            if let onCopyShortcut, onCopyShortcut() {
-                return true
-            }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -74,23 +95,14 @@ public final class FocusSafeTableView: NSTableView {
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard hasUserClickedInside,
-              event.type == .keyDown,
-              let command = QuickLookEditingCommands.command(
-                  forCharactersIgnoringModifiers: event.charactersIgnoringModifiers,
-                  modifierFlags: event.modifierFlags.rawValue
-              ) else {
-            return super.performKeyEquivalent(with: event)
-        }
-
-        switch command {
-        case .selectAll:
-            selectAll(nil)
+        if handleFocusSafeKeyEquivalent(
+            for: self,
+            hasUserClickedInside: hasUserClickedInside,
+            event: event,
+            onSelectAll: { selectAll(nil) },
+            onCopy: { onCopyShortcut?() ?? false }
+        ) {
             return true
-        case .copy:
-            if let onCopyShortcut, onCopyShortcut() {
-                return true
-            }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -123,23 +135,16 @@ public final class FocusSafeTextView: NSTextView {
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard hasUserClickedInside,
-              event.type == .keyDown,
-              let command = QuickLookEditingCommands.command(
-                  forCharactersIgnoringModifiers: event.charactersIgnoringModifiers,
-                  modifierFlags: event.modifierFlags.rawValue
-              ) else {
-            return super.performKeyEquivalent(with: event)
-        }
-
-        switch command {
-        case .selectAll:
-            selectAll(nil)
-            return true
-        case .copy:
-            copy(nil)
+        if handleFocusSafeKeyEquivalent(
+            for: self,
+            hasUserClickedInside: hasUserClickedInside,
+            event: event,
+            onSelectAll: { selectAll(nil) },
+            onCopy: { copy(nil); return true }
+        ) {
             return true
         }
+        return super.performKeyEquivalent(with: event)
     }
 }
 
@@ -148,13 +153,14 @@ public final class TruncationBannerView: NSView {
     private let iconView = NSImageView()
     private let messageLabel = NSTextField(labelWithString: "")
     private let separator = NSBox()
+    private var collapsedHeightConstraint: NSLayoutConstraint!
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         clipsToBounds = true
-        layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.11).cgColor
+        isHidden = true
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.image = NSImage(
@@ -177,9 +183,11 @@ public final class TruncationBannerView: NSView {
 
         let preferredHeight = heightAnchor.constraint(equalToConstant: 28)
         preferredHeight.priority = .defaultHigh
+        collapsedHeightConstraint = heightAnchor.constraint(equalToConstant: 0)
 
         NSLayoutConstraint.activate([
             preferredHeight,
+            collapsedHeightConstraint,
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 13),
@@ -193,6 +201,8 @@ public final class TruncationBannerView: NSView {
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+
+        updateBackgroundColor()
     }
 
     @available(*, unavailable)
@@ -200,11 +210,25 @@ public final class TruncationBannerView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackgroundColor()
+    }
+
+    private func updateBackgroundColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.11).cgColor
+        }
+    }
+
+    public func setBannerVisible(_ visible: Bool) {
+        isHidden = !visible
+        collapsedHeightConstraint.isActive = !visible
+    }
+
     public func configure(displayedBytes: Int, totalBytes: Int64) {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        let shown = formatter.string(fromByteCount: Int64(displayedBytes))
-        let total = formatter.string(fromByteCount: totalBytes)
+        let shown = PreviewFormatting.binaryByteFormatter.string(fromByteCount: Int64(displayedBytes))
+        let total = PreviewFormatting.binaryByteFormatter.string(fromByteCount: totalBytes)
         messageLabel.stringValue = String(
             format: PreviewPreferencesStore.localizedCore(
                 "Large file — previewing the first %@ of %@",
@@ -228,7 +252,6 @@ public final class PreviewHeaderBarView: NSView {
     private let subtitleLabel = NSTextField(labelWithString: "")
     public let trailingStack = NSStackView()
     private let separator = NSBox()
-    private var currentPalette: ResolvedThemePalette?
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -238,7 +261,6 @@ public final class PreviewHeaderBarView: NSView {
         badgeContainer.translatesAutoresizingMaskIntoConstraints = false
         badgeContainer.wantsLayer = true
         badgeContainer.layer?.cornerRadius = 4
-        badgeContainer.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
         badgeContainer.setContentCompressionResistancePriority(.required, for: .horizontal)
         badgeContainer.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -252,6 +274,7 @@ public final class PreviewHeaderBarView: NSView {
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -307,6 +330,8 @@ public final class PreviewHeaderBarView: NSView {
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+
+        updateLayerColors()
     }
 
     @available(*, unavailable)
@@ -316,30 +341,20 @@ public final class PreviewHeaderBarView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        guard currentPalette == nil else { return }
+        updateLayerColors()
+    }
+
+    private func updateLayerColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             badgeContainer.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
         }
     }
 
-    public func configure(badge: String, title: String, subtitle: String, palette: ResolvedThemePalette? = nil) {
-        currentPalette = palette
+    public func configure(badge: String, title: String, subtitle: String) {
         badgeLabel.stringValue = badge
         badgeContainer.isHidden = badge.isEmpty
         titleLabel.stringValue = title
         subtitleLabel.stringValue = subtitle
-        if let palette {
-            titleLabel.textColor = palette.text
-            subtitleLabel.textColor = palette.secondaryText
-            badgeLabel.textColor = palette.secondaryText
-            badgeContainer.layer?.backgroundColor = palette.separator.cgColor
-        } else {
-            titleLabel.textColor = .labelColor
-            subtitleLabel.textColor = .secondaryLabelColor
-            badgeLabel.textColor = .secondaryLabelColor
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                badgeContainer.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
-            }
-        }
+        updateLayerColors()
     }
 }

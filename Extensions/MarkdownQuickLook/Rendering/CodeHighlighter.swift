@@ -28,13 +28,6 @@ nonisolated enum CodeHighlighter {
     /// the deferred in-page pass.
     static var isAvailable: Bool { Engine.shared != nil }
 
-    /// Replaces the grammar bundle the engine runs. The app never calls this:
-    /// it exists for the helper test package, which has no app bundle to load
-    /// `Vendor/Highlight/highlight.min.js` from.
-    static func useGrammar(source: String) {
-        Engine.install(source: source)
-    }
-
     /// Languages offered to highlight.js auto-detection for fences without an
     /// info string that the regex detector did not recognize. Kept in step with
     /// `autoDetectCodeLanguage` in MarkdownHTML+Highlight.swift.
@@ -57,13 +50,6 @@ nonisolated enum CodeHighlighter {
         }
         engine.cache.setObject(html as NSString, forKey: key, cost: html.utf8.count)
         return html
-    }
-
-    /// Whether the bundle has a grammar registered under `language` or one of
-    /// its aliases.
-    static func supports(language: String) -> Bool {
-        guard !language.isEmpty, let engine = Engine.shared else { return false }
-        return engine.supports(language: language)
     }
 
     /// highlight.js auto-detection over `autoDetectCandidates`, accepted only
@@ -148,7 +134,7 @@ nonisolated enum CodeHighlighter {
 
     private final class Engine: @unchecked Sendable {
         /// Created on first use from the bundled grammar; `nil` when the
-        /// bundle is missing. `useGrammar(source:)` replaces it.
+        /// bundle is missing.
         static var shared: Engine? {
             lock.lock()
             defer { lock.unlock() }
@@ -159,12 +145,6 @@ nonisolated enum CodeHighlighter {
             let engine = bundled.flatMap(Engine.init(source:))
             storage = .some(engine)
             return engine
-        }
-
-        static func install(source: String) {
-            lock.lock()
-            defer { lock.unlock() }
-            storage = .some(Engine(source: source))
         }
 
         private static let lock = NSLock()
