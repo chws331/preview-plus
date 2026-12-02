@@ -18,12 +18,13 @@ read_xcconfig() {
 VERSION="$(read_xcconfig MARKETING_VERSION)"
 BUILD="$(read_xcconfig CURRENT_PROJECT_VERSION)"
 ARCHIVE_PATH="$DIST_DIR/PreviewPlus-${VERSION}.xcarchive"
-EXPORT_DIR="$DIST_DIR/export"
+EXPORT_DIR="$(mktemp -d /tmp/previewplus-export-XXXXXX)"
+trap 'rm -rf "$EXPORT_DIR"' EXIT
 DMG_PATH="$DIST_DIR/PreviewPlus-${VERSION}.dmg"
 
 echo "Building Preview Plus v${VERSION} (${BUILD})..."
-rm -rf "$ARCHIVE_PATH" "$EXPORT_DIR"
-mkdir -p "$DIST_DIR" "$EXPORT_DIR"
+rm -rf "$ARCHIVE_PATH" "$DIST_DIR/export"
+mkdir -p "$DIST_DIR"
 
 xcodebuild \
     -project "$PROJECT" \
@@ -33,7 +34,9 @@ xcodebuild \
     archive
 
 APP_PATH="$ARCHIVE_PATH/Products/Applications/Preview Plus.app"
-cp -R "$APP_PATH" "$EXPORT_DIR/Preview Plus.app"
+ditto --norsrc "$APP_PATH" "$EXPORT_DIR/Preview Plus.app"
+xattr -cr "$EXPORT_DIR/Preview Plus.app"
+codesign --verify --deep --strict "$EXPORT_DIR/Preview Plus.app"
 
 bash "$PROJECT_ROOT/scripts/check-bundle-metrics.sh" "$EXPORT_DIR/Preview Plus.app"
 

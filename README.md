@@ -11,7 +11,7 @@
 | `ArchiveFolderQuickLook.appex` | `app.previewplus.archive` | AppKit (`NSOutlineView`) | Folders & `ZIP`, `RAR`, `7z`, `TAR`, `GZ`, `BZ2`, `XZ` via `/usr/lib/libarchive.2.dylib` |
 | `MarkdownQuickLook.appex` | `app.previewplus.markdown` | `WKWebView` | `.md`, `.markdown`, `.mdx` with KaTeX, Highlight.js, and Pele diagrams |
 | `CodeQuickLook.appex` | `app.previewplus.code` | AppKit (`NSTextView`) | Source code, config files (`Dockerfile`, `.env`, `YAML`, `TOML`), and logs |
-| `DataQuickLook.appex` | `app.previewplus.data` | AppKit (`NSOutlineView` / `NSTableView`) | `JSON`/`JSONC`/`JSONL`, `Plist`, `CSV`/`TSV`, and read-only `SQLite` via `/usr/lib/libsqlite3.dylib` |
+| `DataQuickLook.appex` | `app.previewplus.data` | AppKit (`NSOutlineView` / `NSTableView`) | `JSON`/`JSONC`/`JSONL`, `Plist`, `TSV`, and read-only `SQLite` via `/usr/lib/libsqlite3.dylib` |
 
 ## Requirements
 
