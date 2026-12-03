@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>PreviewPlusAppGroupIdentifier</key>
-	<string>$(DEVELOPMENT_TEAM).app.previewplus</string>
+	<string>$(DEVELOPMENT_TEAM).app.previewplus$(BUNDLE_ID_SUFFIX)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>UTExportedTypeDeclarations</key>

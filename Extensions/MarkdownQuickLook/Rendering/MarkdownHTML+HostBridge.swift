@@ -239,8 +239,26 @@ nonisolated extension MarkdownHTML {
         }
     """
 
-    static let hostBridgeScript: String = """
-    <script>
+    private static func escapeRegexLiteral(_ string: String) -> String {
+        let meta: Set<Character> = ["\\", "^", "$", ".", "|", "?", "*", "+", "(", ")", "[", "]", "{", "}", "/", "-"]
+        var escaped = ""
+        escaped.reserveCapacity(string.count)
+        for ch in string {
+            if meta.contains(ch) {
+                escaped.append("\\")
+            }
+            escaped.append(ch)
+        }
+        return escaped
+    }
+
+    private static let blockedSchemeRegexPattern: String = {
+        ExternalLinkPolicy.blockedSchemes
+            .map(escapeRegexLiteral)
+            .joined(separator: "|")
+    }()
+
+    static let hostBridgeScriptBody: String = """
     (() => {
         \(perfBridgeScript)
 
@@ -325,7 +343,7 @@ nonisolated extension MarkdownHTML {
         });
 
         if (typeof DOMPurify !== 'undefined' && DOMPurify.addHook) {
-            const blockedLinkScheme = /^(?:\(ExternalLinkPolicy.blockedSchemes.joined(separator: "|"))):/i;
+            const blockedLinkScheme = /^(?:\(blockedSchemeRegexPattern)):/i;
             const externalLinkScheme = /^[a-z][a-z0-9+.-]*:/i;
             DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
                 if (node.namespaceURI === 'http://www.w3.org/1999/xhtml'
@@ -341,6 +359,7 @@ nonisolated extension MarkdownHTML {
                           'embed', 'meta', 'link', 'base', 'textarea', 'xmp'],
             FORBID_ATTR: ['style'],
             ADD_ATTR: ['target'],
+            SANITIZE_NAMED_PROPS: true,
             ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|data:image\\/(?:png|apng|jpeg|jpg|gif|webp|svg\\+xml|bmp|ico|x-icon|tiff|tif|avif|heic|heif|icns|x-icns|jxl);base64,|[^a-z]|[a-z+.\\-]+(?:[^a-z+.\\-:]|$))/i
         };
         function sanitize(html) {
@@ -407,6 +426,12 @@ nonisolated extension MarkdownHTML {
             start();
         }
     })();
-    </script>
     """
+
+    static let hostBridgeScript: String = "<script>\n\(hostBridgeScriptBody)\n</script>"
+
+    static func hostBridgeScriptTag(nonce: String?) -> String {
+        let nonceAttr = nonce.map { " nonce=\"\($0)\"" } ?? ""
+        return "<script\(nonceAttr)>\n\(hostBridgeScriptBody)\n</script>"
+    }
 }

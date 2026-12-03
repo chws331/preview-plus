@@ -10,7 +10,7 @@
 		<string>ko</string>
 	</array>
 	<key>PreviewPlusAppGroupIdentifier</key>
-	<string>$(DEVELOPMENT_TEAM).app.previewplus</string>
+	<string>$(DEVELOPMENT_TEAM).app.previewplus$(BUNDLE_ID_SUFFIX)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>
@@ -208,13 +208,6 @@
 			<string>MDX Document</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.mdxjs.mdx</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>mdx</string>
-				</array>
-			</dict>
 		</dict>
 		<dict>
 			<key>UTTypeConformsTo</key>
@@ -226,13 +219,6 @@
 			<string>Jupyter Notebook</string>
 			<key>UTTypeIdentifier</key>
 			<string>org.jupyter.notebook</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>ipynb</string>
-				</array>
-			</dict>
 		</dict>
 		<dict>
 			<key>UTTypeConformsTo</key>
@@ -244,13 +230,6 @@
 			<string>Jupyter Notebook</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.jupyter.notebook</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>ipynb</string>
-				</array>
-			</dict>
 		</dict>
 	</array>
 </dict>

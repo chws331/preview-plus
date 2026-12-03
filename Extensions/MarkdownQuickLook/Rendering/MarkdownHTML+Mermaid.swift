@@ -131,13 +131,16 @@ nonisolated extension MarkdownHTML {
     });
     """
 
-    private static let mermaidFallbackScript = """
-    <script>
-    window.addEventListener('load', () => {
-        \(markUndrawnFiguresJS)
-    });
-    </script>
-    """
+    private static func mermaidFallbackScript(nonce: String?) -> String {
+        let nonceAttr = nonce.map { " nonce=\"\($0)\"" } ?? ""
+        return """
+        <script\(nonceAttr)>
+        window.addEventListener('load', () => {
+            \(markUndrawnFiguresJS)
+        });
+        </script>
+        """
+    }
 
     /// Mermaid render, pan/zoom, HUD and popup wiring, as the app runs it:
     /// `mermaidWiringFunction` with the app's own messages. Assumes the `pele`
@@ -451,12 +454,17 @@ nonisolated extension MarkdownHTML {
     }()
 
     static var mermaidScript: VendorEmission {
+        mermaidScript(nonce: nil)
+    }
+
+    static func mermaidScript(nonce: String?) -> VendorEmission {
         guard let safeVendor = cachedSafePeleVendorJS else {
-            return VendorEmission(head: mermaidFallbackScript)
+            return VendorEmission(head: mermaidFallbackScript(nonce: nonce))
         }
+        let nonceAttr = nonce.map { " nonce=\"\($0)\"" } ?? ""
         return VendorEmission(
             body: """
-            <script>
+            <script\(nonceAttr)>
             \(safeVendor)
 
             const __mdpMermaid = \(mermaidInitWiring);

@@ -92,6 +92,13 @@ final class SamplePreviewController: NSObject, QLPreviewPanelDataSource, QLPrevi
 
     var selectedID: String = SamplePreviewItem.all[0].id
 
+    @ObservationIgnored
+    nonisolated(unsafe) private var panelIndexObservation: NSKeyValueObservation?
+
+    deinit {
+        panelIndexObservation?.invalidate()
+    }
+
     var selectedItem: SamplePreviewItem {
         SamplePreviewItem.all.first { $0.id == selectedID } ?? SamplePreviewItem.all[0]
     }
@@ -100,13 +107,36 @@ final class SamplePreviewController: NSObject, QLPreviewPanelDataSource, QLPrevi
         SamplePreviewItem.all.firstIndex { $0.id == selectedID } ?? 0
     }
 
+    func syncSelectionFromPanelIndex(_ index: Int) {
+        guard SamplePreviewItem.all.indices.contains(index) else { return }
+        let id = SamplePreviewItem.all[index].id
+        if selectedID != id {
+            selectedID = id
+        }
+    }
+
     func beginControl(of panel: QLPreviewPanel) {
+        panelIndexObservation?.invalidate()
         panel.dataSource = self
         panel.delegate = self
         panel.currentPreviewItemIndex = selectedIndex
+        panelIndexObservation = panel.observe(\.currentPreviewItemIndex, options: [.new]) { [weak self] _, change in
+            guard let index = change.newValue else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.syncSelectionFromPanelIndex(index)
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.syncSelectionFromPanelIndex(index)
+                }
+            }
+        }
     }
 
     func endControl(of panel: QLPreviewPanel) {
+        panelIndexObservation?.invalidate()
+        panelIndexObservation = nil
         if panel.dataSource === self {
             panel.dataSource = nil
         }
@@ -121,7 +151,8 @@ final class SamplePreviewController: NSObject, QLPreviewPanelDataSource, QLPrevi
         if let panel = QLPreviewPanel.shared(),
            panel.isVisible,
            panel.dataSource === self,
-           let index = SamplePreviewItem.all.firstIndex(where: { $0.id == item.id }) {
+           let index = SamplePreviewItem.all.firstIndex(where: { $0.id == item.id }),
+           panel.currentPreviewItemIndex != index {
             panel.currentPreviewItemIndex = index
         }
     }
@@ -129,6 +160,11 @@ final class SamplePreviewController: NSObject, QLPreviewPanelDataSource, QLPrevi
     func moveSelection(by delta: Int) {
         let items = SamplePreviewItem.all
         guard !items.isEmpty else { return }
+        if let panel = QLPreviewPanel.shared(),
+           panel.isVisible,
+           panel.dataSource === self {
+            syncSelectionFromPanelIndex(panel.currentPreviewItemIndex)
+        }
         let currentIndex = items.firstIndex { $0.id == selectedID } ?? 0
         let nextIndex = max(0, min(items.count - 1, currentIndex + delta))
         select(items[nextIndex])

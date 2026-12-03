@@ -116,11 +116,73 @@ nonisolated extension MarkdownHTML {
                 continue
             }
 
+            if scalar == "&",
+               let parsed = decodeCharacterReference(in: scalars, startingAt: index) {
+                index = parsed.nextIndex
+                if let decoded = parsed.scalar {
+                    visibleCharactersSeen += 1
+                    if isStrongDirectionScalar(decoded) {
+                        return decoded
+                    }
+                }
+                continue
+            }
+
             visibleCharactersSeen += 1
             if isStrongDirectionScalar(scalar) {
                 return scalar
             }
             index = scalars.index(after: index)
+        }
+        return nil
+    }
+
+    private static let neutralNamedEntities: Set<String> = [
+        "quot", "amp", "lt", "gt", "apos", "nbsp", "ensp", "emsp", "thinsp",
+        "ndash", "mdash", "lsquo", "rsquo", "sbquo", "ldquo", "rdquo", "bdquo",
+        "laquo", "raquo", "lsaquo", "rsaquo", "hellip", "bull", "middot",
+        "shy", "zwj", "zwnj"
+    ]
+
+    private static func decodeCharacterReference(
+        in scalars: String.UnicodeScalarView,
+        startingAt ampersandIndex: String.Index
+    ) -> (scalar: Unicode.Scalar?, nextIndex: String.Index)? {
+        let afterAmp = scalars.index(after: ampersandIndex)
+        var cursor = afterAmp
+        var count = 0
+        while cursor < scalars.endIndex, count < 16 {
+            let s = scalars[cursor]
+            if s == ";" {
+                let body = String(scalars[afterAmp..<cursor])
+                let nextIndex = scalars.index(after: cursor)
+                if body.hasPrefix("#") {
+                    let isHex = body.hasPrefix("#x") || body.hasPrefix("#X")
+                    let digits = body.dropFirst(isHex ? 2 : 1)
+                    guard !digits.isEmpty,
+                          let code = UInt32(digits, radix: isHex ? 16 : 10),
+                          let decoded = Unicode.Scalar(code) else {
+                        return nil
+                    }
+                    return (decoded, nextIndex)
+                }
+                let lower = body.lowercased()
+                if lower == "rlm" {
+                    return (Unicode.Scalar(0x05D0), nextIndex)
+                }
+                if lower == "lrm" {
+                    return (Unicode.Scalar(0x0041), nextIndex)
+                }
+                if neutralNamedEntities.contains(lower) {
+                    return (nil, nextIndex)
+                }
+                return nil
+            }
+            if s == "<" || s == "&" || s.properties.isWhitespace {
+                return nil
+            }
+            cursor = scalars.index(after: cursor)
+            count += 1
         }
         return nil
     }

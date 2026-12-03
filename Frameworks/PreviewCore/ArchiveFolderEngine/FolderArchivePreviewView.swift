@@ -71,8 +71,8 @@ public final class FolderArchivePreviewView: NSView {
     private var loadTask: Task<Void, Never>?
     private var folderSizingTask: Task<Void, Never>?
     private var dimensionTask: Task<Void, Never>?
-    private var loadingChildNodeIDs: Set<ObjectIdentifier> = []
-    private var folderLoadGeneration = 0
+    private var childLoadTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var loadGeneration: UInt64 = 0
 
     private lazy var dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -98,14 +98,15 @@ public final class FolderArchivePreviewView: NSView {
         loadTask?.cancel()
         folderSizingTask?.cancel()
         dimensionTask?.cancel()
+        for task in childLoadTasks.values {
+            task.cancel()
+        }
     }
 
     // MARK: Public Entry Points
 
     public func resetForNewItem() {
         cancelRunningWork()
-        folderLoadGeneration += 1
-        loadingChildNodeIDs.removeAll()
         mode = .none
         archiveFileSize = 0
         summaryLabel.stringValue = ""
@@ -121,12 +122,17 @@ public final class FolderArchivePreviewView: NSView {
     }
 
     public func cancelRunningWork() {
+        loadGeneration &+= 1
         loadTask?.cancel()
         loadTask = nil
         folderSizingTask?.cancel()
         folderSizingTask = nil
         dimensionTask?.cancel()
         dimensionTask = nil
+        for task in childLoadTasks.values {
+            task.cancel()
+        }
+        childLoadTasks.removeAll()
         thumbnailLoader.cancelAll()
         activitySpinner.stopAnimation(nil)
         activitySpinner.isHidden = true
@@ -173,13 +179,19 @@ public final class FolderArchivePreviewView: NSView {
         let showsHiddenFiles = settings.showsHiddenFiles
         let sortField = settings.sortField
         let sortAscending = settings.sortAscending
+        loadGeneration &+= 1
+        let generation = loadGeneration
 
         loadTask = Task { [weak self] in
-            defer { self?.loadTask = nil }
+            defer {
+                if let self, self.loadGeneration == generation {
+                    self.loadTask = nil
+                }
+            }
             do {
                 let payload = try await BackgroundWork.run(priority: .userInitiated) { () throws -> UncheckedSendableBox<(scanResult: ArchiveScanResult, roots: [PreviewNode], summary: ArchiveTreeSummary)> in
                     let scanResult = try ArchiveScanner.scan(url: url, format: format)
-                    try Task.checkCancellation()
+                    try BackgroundWork.checkCancellation()
                     let built = ArchiveTreeBuilder.build(
                         from: scanResult.rawEntries,
                         showsHiddenFiles: showsHiddenFiles,
@@ -189,14 +201,19 @@ public final class FolderArchivePreviewView: NSView {
                     )
                     return UncheckedSendableBox(value: (scanResult, built.roots, built.summary))
                 }
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.loadGeneration == generation else { return }
                 let (scanResult, roots, summary) = payload.value
                 self.applyArchiveResult(scanResult: scanResult, roots: roots, summary: summary)
+                if self.settings.showsHiddenFiles != showsHiddenFiles
+                    || self.settings.sortField != sortField
+                    || self.settings.sortAscending != sortAscending {
+                    self.rebuildArchiveTreeFromCache()
+                }
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled else { return }
-                self?.applyArchiveError(error)
+                guard !Task.isCancelled, let self, self.loadGeneration == generation else { return }
+                self.applyArchiveError(error)
             }
         }
     }
@@ -452,7 +469,13 @@ public final class FolderArchivePreviewView: NSView {
     private func syncColumnsWithSettings() {
         for column in FolderPreviewColumn.allCases {
             let id = ColumnID.identifier(for: column)
-            outlineView.tableColumn(withIdentifier: id)?.isHidden = !settings.isColumnVisible(column)
+            let isHidden: Bool
+            if case .archive = mode, column == .dimensions {
+                isHidden = true
+            } else {
+                isHidden = !settings.isColumnVisible(column)
+            }
+            outlineView.tableColumn(withIdentifier: id)?.isHidden = isHidden
         }
     }
 
@@ -515,15 +538,23 @@ public final class FolderArchivePreviewView: NSView {
         loadTask?.cancel()
         folderSizingTask?.cancel()
         dimensionTask?.cancel()
-        folderLoadGeneration += 1
-        loadingChildNodeIDs.removeAll()
+        for task in childLoadTasks.values {
+            task.cancel()
+        }
+        childLoadTasks.removeAll()
+        loadGeneration &+= 1
+        let generation = loadGeneration
 
         let showsHiddenFiles = settings.showsHiddenFiles
         let sortField = settings.sortField
         let sortAscending = settings.sortAscending
 
         loadTask = Task { [weak self] in
-            defer { self?.loadTask = nil }
+            defer {
+                if let self, self.loadGeneration == generation {
+                    self.loadTask = nil
+                }
+            }
             do {
                 let nodesBox = try await BackgroundWork.run(priority: .userInitiated) {
                     let children = try DirectoryScanner.listChildren(
@@ -535,7 +566,7 @@ public final class FolderArchivePreviewView: NSView {
                     )
                     return UncheckedSendableBox(value: children)
                 }
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.loadGeneration == generation else { return }
                 self.rootNodes = nodesBox.value
 
                 if self.rootNodes.isEmpty {
@@ -554,7 +585,7 @@ public final class FolderArchivePreviewView: NSView {
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.loadGeneration == generation else { return }
                 self.summaryLabel.stringValue = ""
                 self.showEmptyOrErrorState(
                     symbolName: "exclamationmark.triangle",
@@ -896,6 +927,53 @@ public final class FolderArchivePreviewView: NSView {
         }
     }
 
+    private func rebuildArchiveTreeFromCache() {
+        guard archiveSummary != nil else { return }
+        loadTask?.cancel()
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        let rawEntries = cachedRawArchiveEntries
+        let showsHidden = settings.showsHiddenFiles
+        let sortField = settings.sortField
+        let sortAscending = settings.sortAscending
+        let isTruncated = archiveSummary?.isTruncated ?? false
+
+        loadTask = Task { [weak self] in
+            defer {
+                if let self, self.loadGeneration == generation {
+                    self.loadTask = nil
+                }
+            }
+            let builtBox = await BackgroundWork.run(priority: .userInitiated) {
+                let built = ArchiveTreeBuilder.build(
+                    from: rawEntries,
+                    showsHiddenFiles: showsHidden,
+                    sortField: sortField,
+                    sortAscending: sortAscending,
+                    isTruncated: isTruncated
+                )
+                return UncheckedSendableBox(value: built)
+            }
+            guard !Task.isCancelled, let self, self.loadGeneration == generation else { return }
+            let built = builtBox.value
+            self.rootNodes = built.roots
+            self.archiveSummary = built.summary
+            self.updateArchiveSummaryLabel(built.summary)
+            if self.rootNodes.isEmpty {
+                self.showEmptyOrErrorState(
+                    symbolName: "archivebox",
+                    title: PreviewPreferencesStore.localizedCore("Empty Archive", comment: "Empty archive state title")
+                )
+            } else {
+                self.showOutlineContent()
+                self.outlineView.reloadData()
+                if self.rootNodes.count == 1, let first = self.rootNodes.first, first.isExpandableFolder {
+                    self.outlineView.expandItem(first)
+                }
+            }
+        }
+    }
+
     @objc private func toggleShowsHiddenFiles(_ _: NSMenuItem) {
         settings.showsHiddenFiles.toggle()
         FolderPreviewSettings.current = settings
@@ -906,43 +984,7 @@ public final class FolderArchivePreviewView: NSView {
         case .folder(let url):
             reloadFolderContents(at: url)
         case .archive:
-            guard archiveSummary != nil, loadTask == nil else { return }
-            let rawEntries = cachedRawArchiveEntries
-            let showsHidden = settings.showsHiddenFiles
-            let sortField = settings.sortField
-            let sortAscending = settings.sortAscending
-            let isTruncated = archiveSummary?.isTruncated ?? false
-
-            loadTask = Task { [weak self] in
-                defer { self?.loadTask = nil }
-                let builtBox = await BackgroundWork.run(priority: .userInitiated) {
-                    let built = ArchiveTreeBuilder.build(
-                        from: rawEntries,
-                        showsHiddenFiles: showsHidden,
-                        sortField: sortField,
-                        sortAscending: sortAscending,
-                        isTruncated: isTruncated
-                    )
-                    return UncheckedSendableBox(value: built)
-                }
-                guard !Task.isCancelled, let self else { return }
-                let built = builtBox.value
-                self.rootNodes = built.roots
-                self.archiveSummary = built.summary
-                self.updateArchiveSummaryLabel(built.summary)
-                if self.rootNodes.isEmpty {
-                    self.showEmptyOrErrorState(
-                        symbolName: "archivebox",
-                        title: PreviewPreferencesStore.localizedCore("Empty Archive", comment: "Empty archive state title")
-                    )
-                } else {
-                    self.showOutlineContent()
-                    self.outlineView.reloadData()
-                    if self.rootNodes.count == 1, let first = self.rootNodes.first, first.isExpandableFolder {
-                        self.outlineView.expandItem(first)
-                    }
-                }
-            }
+            rebuildArchiveTreeFromCache()
         }
     }
 
@@ -1045,18 +1087,22 @@ public final class FolderArchivePreviewView: NSView {
         }
 
         let nodeID = ObjectIdentifier(node)
-        guard !loadingChildNodeIDs.contains(nodeID) else {
+        guard childLoadTasks[nodeID] == nil else {
             return 0
         }
-        loadingChildNodeIDs.insert(nodeID)
 
-        let generation = folderLoadGeneration
+        let generation = loadGeneration
         let relativePrefix = node.relativePath
         let showsHidden = settings.showsHiddenFiles
         let sortField = settings.sortField
         let sortAscending = settings.sortAscending
 
-        Task { [weak self] in
+        let task = Task { [weak self] in
+            defer {
+                if let self, self.loadGeneration == generation {
+                    self.childLoadTasks.removeValue(forKey: nodeID)
+                }
+            }
             do {
                 let loadedBox = try await BackgroundWork.run(priority: .userInitiated) {
                     let loaded = try DirectoryScanner.listChildren(
@@ -1069,8 +1115,7 @@ public final class FolderArchivePreviewView: NSView {
                     )
                     return UncheckedSendableBox(value: loaded)
                 }
-                guard let self, self.folderLoadGeneration == generation else { return }
-                self.loadingChildNodeIDs.remove(nodeID)
+                guard !Task.isCancelled, let self, self.loadGeneration == generation else { return }
                 let loaded = loadedBox.value
                 node.children = loaded
                 self.outlineView.reloadItem(node, reloadChildren: true)
@@ -1081,13 +1126,15 @@ public final class FolderArchivePreviewView: NSView {
                 if self.settings.isColumnVisible(.dimensions) {
                     self.scheduleMissingDimensionsScanIfNeeded()
                 }
+            } catch is CancellationError {
+                return
             } catch {
-                guard let self, self.folderLoadGeneration == generation else { return }
-                self.loadingChildNodeIDs.remove(nodeID)
+                guard !Task.isCancelled, let self, self.loadGeneration == generation else { return }
                 node.children = []
                 self.outlineView.reloadItem(node, reloadChildren: true)
             }
         }
+        childLoadTasks[nodeID] = task
         return 0
     }
 }

@@ -35,7 +35,8 @@ VERSION="$(read_xcconfig MARKETING_VERSION)"
 BUILD="$(read_xcconfig CURRENT_PROJECT_VERSION)"
 ARCHIVE_PATH="$DIST_DIR/PreviewPlus-${VERSION}.xcarchive"
 EXPORT_DIR="$(mktemp -d /tmp/previewplus-export-XXXXXX)"
-trap 'rm -rf "$EXPORT_DIR"' EXIT
+STAGE_DIR="$(mktemp -d /tmp/previewplus-dmg-stage-XXXXXX)"
+trap 'rm -rf "$EXPORT_DIR" "$STAGE_DIR"' EXIT
 DMG_PATH="$DIST_DIR/PreviewPlus-${VERSION}.dmg"
 
 echo "Building Preview Plus v${VERSION} (${BUILD})..."
@@ -66,10 +67,12 @@ codesign --verify --deep --strict "$EXPORT_DIR/Preview Plus.app"
 
 bash "$PROJECT_ROOT/scripts/check-bundle-metrics.sh" "$EXPORT_DIR/Preview Plus.app"
 
+ditto --norsrc "$EXPORT_DIR/Preview Plus.app" "$STAGE_DIR/Preview Plus.app"
+
 if command -v create-dmg >/dev/null 2>&1; then
-    create-dmg --volname "Preview Plus ${VERSION}" "$DMG_PATH" "$EXPORT_DIR"
+    create-dmg --volname "Preview Plus ${VERSION}" "$DMG_PATH" "$STAGE_DIR"
 else
-    hdiutil create -volname "Preview Plus ${VERSION}" -srcfolder "$EXPORT_DIR" -ov -format UDZO "$DMG_PATH"
+    hdiutil create -volname "Preview Plus ${VERSION}" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"
 fi
 
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then

@@ -71,23 +71,24 @@ nonisolated extension MarkdownHTML {
     function autoDetectCodeLanguage(source) {
         const text = (source || '').trim();
         if (!text) return '';
-        if (/^#!.*\\b(?:ba)?sh\\b|^\\s*\\$\\s+/.test(text)) return 'bash';
-        if (/\\b(?:resource|data|provider|variable|module)\\s+[\"'][\\w-]+[\"'](?:\\s+[\"'][\\w-]+[\"'])?\\s*\\{|\\bterraform\\s*\\{/.test(text)) return 'hcl';
+        if (/^#!.*\\b(?:ba)?sh\\b|^\\s*\\$\\s+/i.test(text)) return 'bash';
         if ((text[0] === '{' && text[text.length - 1] === '}')
             || (text[0] === '[' && text[text.length - 1] === ']')) {
             try { JSON.parse(text); return 'json'; } catch (_) {}
         }
         if (/^\\s*(?:<!DOCTYPE\\s+html|<html\\b|<(?:div|span|section|article)\\b)/i.test(text)) return 'html';
-        if (/^\\s*(?:async\\s+)?def\\s+\\w+\\s*\\(|^\\s*from\\s+\\w+[\\w.]*\\s+import\\b/m.test(text)) return 'python';
-        if (/\\b(?:import\\s+Foundation|func\\s+\\w+\\s*\\(|@main)\\b|\\b(?:let|var)\\s+\\w+\\s*:\\s*(?:String|Int|Bool|Double|Float)\\b/.test(text)) return 'swift';
-        if (/^\\s*(?:#\\s*include\\s*<iostream>|(?:using\\s+namespace\\s+std|std::\\w+|(?:cout|cin)\\s*(?:<<|>>))\\b)/m.test(text)) return 'cpp';
-        if (/^\\s*(?:#\\s*include\\s*[<"](?:assert|ctype|errno|float|inttypes|limits|math|setjmp|signal|stdarg|stdbool|stddef|stdint|stdio|stdlib|string|time)\\.h[>"]|(?:int|void)\\s+main\\s*\\([^)]*\\)\\s*\\{)/m.test(text)) return 'c';
-        if (/\\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\\s+(?:TABLE|VIEW|INDEX)|WITH)\\b[\\s\\S]*\\b(?:FROM|INTO|WHERE|AS)\\b/i.test(text)) return 'sql';
-        if (/(?:^|\\n)\\s*(?:[#.]?[A-Za-z][\\w-]*)\\s*\\{[\\s\\S]*:[\\s\\S]*\\}/.test(text)
-            || /@(?:media|keyframes|supports)\\b/.test(text)) return 'css';
-        if (/^\\s*(?:const|let|var)\\s+[A-Za-z_$][\\w$]*\\s*(?::[^=\\n]+)?\\s*=/m.test(text)
-            || /\\b(?:function\\s+\\w+\\s*\\(|console\\.(?:log|error|warn)|=>)/.test(text)) return 'javascript';
-        if (/^\\s*(?:[-A-Za-z_][\\w-]*):\\s*(?:[^:#\\n]|$)/m.test(text)
+        if (/\\b(?:resource|data|provider|variable|module)\\s+[\"'][\\w-]+[\"'](?:\\s+[\"'][\\w-]+[\"'])?\\s*\\{|\\bterraform\\s*\\{/i.test(text)) return 'hcl';
+        if (/\\b(?:import\\s+Foundation|func\\s+\\w+\\s*\\(|@main)\\b|\\b(?:let|var)\\s+\\w+\\s*:\\s*(?:String|Int|Bool|Double|Float)\\b/i.test(text)) return 'swift';
+        if (/^\\s*(?:#\\s*include\\s*<iostream>|(?:using\\s+namespace\\s+std|std::\\w+|(?:cout|cin)\\s*(?:<<|>>))\\b)/im.test(text)) return 'cpp';
+        if (/^\\s*(?:#\\s*include\\s*[<"](?:assert|ctype|errno|float|inttypes|limits|math|setjmp|signal|stdarg|stdbool|stddef|stdint|stdio|stdlib|string|time)\\.h[>"]|(?:int|void)\\s+main\\s*\\([^)]*\\)\\s*\\{)/im.test(text)) return 'c';
+        if (/^\\s*(?:async\\s+)?def\\s+\\w+\\s*\\(|^\\s*from\\s+\\w+[\\w.]*\\s+import\\b|^\\s*class\\s+\\w+\\s*[:(]/im.test(text)) return 'python';
+        const sqlMatch = /\\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\\s+(?:TABLE|VIEW|INDEX)|WITH)\\b/i.exec(text);
+        if (sqlMatch && /\\b(?:FROM|INTO|WHERE|AS)\\b/i.test(text.slice(sqlMatch.index + sqlMatch[0].length))) return 'sql';
+        if (/(?:^|\\n)\\s*(?:[#.]?[A-Za-z][\\w-]*)\\s*\\{[^{}:]*:[^{}]*\\}/m.test(text)
+            || /@(?:media|keyframes|supports)\\b/i.test(text)) return 'css';
+        if (/^\\s*(?:const|let|var)\\s+[A-Za-z_$][\\w$]*\\s*(?::[^=\\n]+)?\\s*=/im.test(text)
+            || /\\b(?:function\\s+\\w+\\s*\\(|console\\.(?:log|error|warn)|=>)/i.test(text)) return 'javascript';
+        if (/^\\s*(?:[-A-Za-z_][\\w-]*):\\s*(?:[^:#\\n]|$)/im.test(text)
             && !/[{};]/.test(text)) return 'yaml';
         if (/^\\s*(?:echo|printf|export|source|cd|mkdir|rm|cp|mv)\\s+/im.test(text)) return 'bash';
 
@@ -244,20 +245,25 @@ nonisolated extension MarkdownHTML {
     }
     """
 
-    private static let cachedHighlightScriptTag: String = {
+    private static let cachedHighlightScriptSource: String? = {
         guard let js = bundledVendorResource("highlight.min", ext: "js", subdir: "Vendor/Highlight") else {
-            return ""
+            return nil
         }
-        let safeJS = js.replacingOccurrences(of: "</script", with: "<\\/script", options: [.caseInsensitive])
-        return "<script>\(safeJS)</script>"
+        return js.replacingOccurrences(of: "</script", with: "<\\/script", options: [.caseInsensitive])
     }()
 
     static var highlightHead: VendorEmission {
-        guard !cachedHighlightScriptTag.isEmpty else {
+        highlightHead(nonce: nil)
+    }
+
+    static func highlightHead(nonce: String?) -> VendorEmission {
+        guard let safeJS = cachedHighlightScriptSource else {
             return VendorEmission()
         }
+        let nonceAttr = nonce.map { " nonce=\"\($0)\"" } ?? ""
+        let highlightScriptTag = "<script\(nonceAttr)>\(safeJS)</script>"
         let initScript = """
-        <script>
+        <script\(nonceAttr)>
         (function() {
             \(highlightAllBody)
             if (window.MdPreview && window.MdPreview.registerReapplier) {
@@ -274,7 +280,7 @@ nonisolated extension MarkdownHTML {
 
         return VendorEmission(
             body: """
-            \(cachedHighlightScriptTag)
+            \(highlightScriptTag)
             \(initScript)
             """
         )

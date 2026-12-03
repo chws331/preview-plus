@@ -39,7 +39,7 @@ enum InlineLocalAssets {
         )
         guard !matches.isEmpty else { return html }
 
-        var dataURLCache: [String: String] = [:]
+        var dataURLCache: [String: (dataURL: String, byteCount: Int)] = [:]
         var cumulativeBytes = 0
         var output = ""
         output.reserveCapacity(html.count)
@@ -55,8 +55,13 @@ enum InlineLocalAssets {
             let src = nsHtml.substring(with: match.range(at: 3))
             let suffix = nsHtml.substring(with: match.range(at: 4))
 
-            if let cachedDataURL = dataURLCache[src] {
-                output += "\(prefix)\(cachedDataURL)\(suffix)"
+            if let cached = dataURLCache[src] {
+                if cumulativeBytes + cached.byteCount <= cumulativeByteCap {
+                    cumulativeBytes += cached.byteCount
+                    output += "\(prefix)\(cached.dataURL)\(suffix)"
+                } else {
+                    output += nsHtml.substring(with: match.range)
+                }
             } else if let resolved = resolveRelative(src: src, baseDirectory: baseDirectory),
                       isImageFile(resolved),
                       let data = try? reader(resolved),
@@ -72,7 +77,7 @@ enum InlineLocalAssets {
                         ?? "application/octet-stream"
                 }
                 let dataURL = "data:\(mimeType);base64,\(data.base64EncodedString())"
-                dataURLCache[src] = dataURL
+                dataURLCache[src] = (dataURL: dataURL, byteCount: data.count)
                 cumulativeBytes += data.count
                 output += "\(prefix)\(dataURL)\(suffix)"
             } else {
@@ -99,25 +104,27 @@ enum InlineLocalAssets {
     }()
 
     /// Returns nil for srcs that should not be rewritten (URLs with a
-    /// scheme, fragment refs, protocol-relative `//host` refs, empty values).
+    /// scheme, fragment refs, protocol-relative `//host` refs, empty values,
+    /// absolute filesystem paths, or paths escaping `baseDirectory`).
     private static func resolveRelative(src attribute: String, baseDirectory: URL) -> URL? {
         let rawSrc = decodingCharacterReferences(attribute)
         let src = stripQueryAndFragment(rawSrc)
         guard !src.isEmpty else { return nil }
-        if src.hasPrefix("//") { return nil }
+        if src.hasPrefix("/") || src.hasPrefix("//") { return nil }
         if hasURLScheme(src) { return nil }
-        let isAbsolute = src.hasPrefix("/")
 
         let decoded = src.removingPercentEncoding ?? src
         guard !decoded.isEmpty else { return nil }
-        if decoded.hasPrefix("//") { return nil }
-        if decoded.hasPrefix("/") != isAbsolute { return nil }
+        if decoded.hasPrefix("/") || decoded.hasPrefix("//") || decoded.contains("\0") { return nil }
         if hasURLScheme(decoded) { return nil }
 
         let base = baseDirectory.resolvingSymlinksInPath().standardizedFileURL
         let candidate = URL(fileURLWithPath: decoded, relativeTo: base)
             .resolvingSymlinksInPath()
             .standardizedFileURL
+        guard isDescendantOrSame(candidate, of: base), candidate.path != base.path else {
+            return nil
+        }
         return candidate
     }
 

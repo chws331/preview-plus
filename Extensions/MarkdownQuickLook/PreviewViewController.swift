@@ -165,62 +165,14 @@ private final class QuickLookWebView: WKWebView {
             '[role="button"]', '.md-code-copy', '.mermaid-stage'
         ].join(',');
 
-        let cachedRegions = [];
-        let layoutFrame = null;
-        let viewportFrame = null;
+        let updateFrame = null;
         let resizeObserver = null;
         let observedArticle = null;
         const maximumVisibleRegions = 4096;
 
-        const isRenderable = (element) => {
-            const style = getComputedStyle(element);
-            return style.display !== 'none'
-                && style.visibility !== 'hidden'
-                && style.pointerEvents !== 'none';
-        };
-
-        const documentRect = (rect, scrollX, scrollY) => [
-            rect.left + scrollX,
-            rect.top + scrollY,
-            rect.width,
-            rect.height
-        ];
-
         const clipsOverflow = (value) => [
             'auto', 'scroll', 'hidden', 'clip', 'overlay'
         ].includes(value);
-
-        const clipToAncestors = (rect, startElement, article) => {
-            let left = rect.left;
-            let top = rect.top;
-            let right = rect.right;
-            let bottom = rect.bottom;
-
-            for (let element = startElement; element; element = element.parentElement) {
-                const style = getComputedStyle(element);
-                const clipsX = clipsOverflow(style.overflowX);
-                const clipsY = clipsOverflow(style.overflowY);
-                if (clipsX || clipsY) {
-                    const bounds = element.getBoundingClientRect();
-                    const clipLeft = bounds.left + element.clientLeft;
-                    const clipTop = bounds.top + element.clientTop;
-                    const clipRight = clipLeft + element.clientWidth;
-                    const clipBottom = clipTop + element.clientHeight;
-                    if (clipsX) {
-                        left = Math.max(left, clipLeft);
-                        right = Math.min(right, clipRight);
-                    }
-                    if (clipsY) {
-                        top = Math.max(top, clipTop);
-                        bottom = Math.min(bottom, clipBottom);
-                    }
-                    if (right <= left || bottom <= top) return null;
-                }
-                if (element === article) break;
-            }
-
-            return { left, top, right, bottom, width: right - left, height: bottom - top };
-        };
 
         const subtractRect = (rect, cut) => {
             const rectRight = rect[0] + rect[2];
@@ -250,27 +202,168 @@ private final class QuickLookWebView: WKWebView {
             return pieces;
         };
 
-        const postVisibleRegions = () => {
-            viewportFrame = null;
-            const scrollX = window.scrollX;
-            const scrollY = window.scrollY;
+        const updateVisibleRegions = () => {
+            updateFrame = null;
+            const article = document.querySelector('article.markdown-body');
+            if (!article) {
+                handler.postMessage([]);
+                return;
+            }
+
+            if (observedArticle !== article && window.ResizeObserver) {
+                resizeObserver?.disconnect();
+                resizeObserver = new ResizeObserver(scheduleViewportUpdate);
+                resizeObserver.observe(article);
+                observedArticle = article;
+            }
+
             const viewportWidth = document.documentElement.clientWidth;
             const viewportHeight = document.documentElement.clientHeight;
+            const styleCache = new Map();
+            const clipCache = new Map();
+
+            const styleFor = (element) => {
+                let style = styleCache.get(element);
+                if (!style) {
+                    style = getComputedStyle(element);
+                    styleCache.set(element, style);
+                }
+                return style;
+            };
+
+            const isRenderable = (element) => {
+                const style = styleFor(element);
+                return style.display !== 'none'
+                    && style.visibility !== 'hidden'
+                    && style.pointerEvents !== 'none';
+            };
+
+            const ancestorClip = (element) => {
+                if (!element) return [0, 0, viewportWidth, viewportHeight];
+                let cached = clipCache.get(element);
+                if (cached !== undefined) return cached;
+
+                const parentClip = element === article
+                    ? [0, 0, viewportWidth, viewportHeight]
+                    : ancestorClip(element.parentElement);
+                if (parentClip === null) {
+                    clipCache.set(element, null);
+                    return null;
+                }
+
+                let left = parentClip[0];
+                let top = parentClip[1];
+                let right = parentClip[2];
+                let bottom = parentClip[3];
+
+                const style = styleFor(element);
+                const clipsX = clipsOverflow(style.overflowX);
+                const clipsY = clipsOverflow(style.overflowY);
+                if (clipsX || clipsY) {
+                    const bounds = element.getBoundingClientRect();
+                    const clipLeft = bounds.left + element.clientLeft;
+                    const clipTop = bounds.top + element.clientTop;
+                    const clipRight = clipLeft + element.clientWidth;
+                    const clipBottom = clipTop + element.clientHeight;
+                    if (clipsX) {
+                        left = Math.max(left, clipLeft);
+                        right = Math.min(right, clipRight);
+                    }
+                    if (clipsY) {
+                        top = Math.max(top, clipTop);
+                        bottom = Math.min(bottom, clipBottom);
+                    }
+                    if (right <= left || bottom <= top) {
+                        clipCache.set(element, null);
+                        return null;
+                    }
+                }
+                const resolved = [left, top, right, bottom];
+                clipCache.set(element, resolved);
+                return resolved;
+            };
+
+            const clipRect = (rect, startElement) => {
+                if (rect.width <= 0 || rect.height <= 0
+                    || rect.right <= 0 || rect.bottom <= 0
+                    || rect.left >= viewportWidth || rect.top >= viewportHeight) {
+                    return null;
+                }
+                const box = ancestorClip(startElement);
+                if (!box) return null;
+                const left = Math.max(rect.left, box[0]);
+                const top = Math.max(rect.top, box[1]);
+                const right = Math.min(rect.right, box[2]);
+                const bottom = Math.min(rect.bottom, box[3]);
+                if (right <= left || bottom <= top) return null;
+                return [left, top, right - left, bottom - top];
+            };
+
             const visiblePointerRects = [];
             const visibleTextRects = [];
 
-            for (const [kind, documentX, documentY, width, height] of cachedRegions) {
-                const x = documentX - scrollX;
-                const y = documentY - scrollY;
-                if (x + width <= 0 || y + height <= 0
-                    || x >= viewportWidth || y >= viewportHeight) continue;
-
-                const rect = [x, y, width, height];
-                if (kind === 'pointer') {
-                    visiblePointerRects.push(...subtractRects(rect, visiblePointerRects));
-                } else {
-                    visibleTextRects.push(rect);
+            const processContainer = (container) => {
+                if (container.matches?.(pointerSelector)) {
+                    if (isRenderable(container) && container.getAttribute('aria-disabled') !== 'true') {
+                        for (const rect of container.getClientRects()) {
+                            const clipped = clipRect(rect, container.parentElement);
+                            if (clipped) {
+                                visiblePointerRects.push(...subtractRects(clipped, visiblePointerRects));
+                            }
+                        }
+                    }
                 }
+
+                for (const element of container.querySelectorAll(pointerSelector)) {
+                    if (visiblePointerRects.length >= maximumVisibleRegions) break;
+                    if (!isRenderable(element) || element.getAttribute('aria-disabled') === 'true') continue;
+                    for (const rect of element.getClientRects()) {
+                        const clipped = clipRect(rect, element.parentElement);
+                        if (!clipped) continue;
+                        visiblePointerRects.push(...subtractRects(clipped, visiblePointerRects));
+                    }
+                }
+
+                for (const code of container.querySelectorAll('pre > code')) {
+                    if (!isRenderable(code)) continue;
+                    const clipped = clipRect(code.getBoundingClientRect(), code.parentElement);
+                    if (clipped) {
+                        visibleTextRects.push(clipped);
+                    }
+                }
+
+                const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+                let node;
+                while ((node = walker.nextNode())) {
+                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+                    const parent = node.parentElement;
+                    if (!parent || parent.closest('pre > code') || parent.closest(textExclusionSelector) || !isRenderable(parent)) continue;
+                    const style = styleFor(parent);
+                    if (style.userSelect === 'none' || style.webkitUserSelect === 'none') continue;
+
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    for (const rect of range.getClientRects()) {
+                        const clipped = clipRect(rect, parent);
+                        if (clipped) {
+                            visibleTextRects.push(clipped);
+                        }
+                    }
+                }
+            };
+
+            const topChildren = article.children;
+            if (topChildren.length > 0) {
+                for (const child of topChildren) {
+                    const bounds = child.getBoundingClientRect();
+                    if (bounds.bottom <= 0 || bounds.top >= viewportHeight
+                        || bounds.right <= 0 || bounds.left >= viewportWidth) {
+                        continue;
+                    }
+                    processContainer(child);
+                }
+            } else {
+                processContainer(article);
             }
 
             const visible = visiblePointerRects.slice(0, maximumVisibleRegions).map((rect) => ['pointer', ...rect]);
@@ -283,106 +376,26 @@ private final class QuickLookWebView: WKWebView {
             handler.postMessage(visible);
         };
 
-        const scheduleViewportProjection = () => {
-            if (viewportFrame !== null) return;
-            viewportFrame = requestAnimationFrame(postVisibleRegions);
-        };
-
-        const rebuildLayoutCache = () => {
-            layoutFrame = null;
-            if (viewportFrame !== null) {
-                cancelAnimationFrame(viewportFrame);
-                viewportFrame = null;
-            }
-            const article = document.querySelector('article.markdown-body');
-            cachedRegions = [];
-            if (!article) {
-                handler.postMessage([]);
-                return;
-            }
-
-            if (observedArticle !== article && window.ResizeObserver) {
-                resizeObserver?.disconnect();
-                resizeObserver = new ResizeObserver(scheduleLayoutRebuild);
-                resizeObserver.observe(article);
-                observedArticle = article;
-            }
-
-            const scrollX = window.scrollX;
-            const scrollY = window.scrollY;
-
-            for (const element of article.querySelectorAll(pointerSelector)) {
-                if (!isRenderable(element) || element.getAttribute('aria-disabled') === 'true') continue;
-                for (const rect of element.getClientRects()) {
-                    const clipped = clipToAncestors(rect, element.parentElement, article);
-                    if (!clipped) continue;
-                    cachedRegions.push(['pointer', ...documentRect(clipped, scrollX, scrollY)]);
-                }
-            }
-
-            for (const code of article.querySelectorAll('pre > code')) {
-                if (!isRenderable(code)) continue;
-                const range = document.createRange();
-                range.selectNodeContents(code);
-                for (const rect of range.getClientRects()) {
-                    const clipped = clipToAncestors(rect, code, article);
-                    if (!clipped) continue;
-                    cachedRegions.push(['text', ...documentRect(clipped, scrollX, scrollY)]);
-                }
-            }
-
-            const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
-            let node;
-            while ((node = walker.nextNode())) {
-                if (!node.nodeValue || !node.nodeValue.trim()) continue;
-                const parent = node.parentElement;
-                if (!parent || parent.closest('pre > code') || parent.closest(textExclusionSelector) || !isRenderable(parent)) continue;
-                const style = getComputedStyle(parent);
-                if (style.userSelect === 'none' || style.webkitUserSelect === 'none') continue;
-
-                const range = document.createRange();
-                range.selectNodeContents(node);
-                for (const rect of range.getClientRects()) {
-                    const clipped = clipToAncestors(rect, parent, article);
-                    if (!clipped) continue;
-                    cachedRegions.push(['text', ...documentRect(clipped, scrollX, scrollY)]);
-                }
-            }
-
-            postVisibleRegions();
-        };
-
-        function scheduleLayoutRebuild() {
-            if (layoutFrame !== null) return;
-            layoutFrame = requestAnimationFrame(rebuildLayoutCache);
+        function scheduleViewportUpdate() {
+            if (updateFrame !== null) return;
+            updateFrame = requestAnimationFrame(updateVisibleRegions);
         }
 
-        const handleScroll = (event) => {
-            const target = event.target;
-            const rootScroll = target === window
-                || target === document
-                || target === document.scrollingElement
-                || target === document.documentElement
-                || target === document.body;
-            if (rootScroll) scheduleViewportProjection();
-            else scheduleLayoutRebuild();
-        };
-
-        addEventListener('scroll', handleScroll, true);
-        addEventListener('resize', scheduleLayoutRebuild);
-        document.addEventListener('DOMContentLoaded', scheduleLayoutRebuild, { once: true });
-        document.addEventListener('load', scheduleLayoutRebuild, true);
-        document.addEventListener('error', scheduleLayoutRebuild, true);
-        document.addEventListener('toggle', scheduleLayoutRebuild, true);
+        addEventListener('scroll', scheduleViewportUpdate, true);
+        addEventListener('resize', scheduleViewportUpdate);
+        document.addEventListener('DOMContentLoaded', scheduleViewportUpdate, { once: true });
+        document.addEventListener('load', scheduleViewportUpdate, true);
+        document.addEventListener('error', scheduleViewportUpdate, true);
+        document.addEventListener('toggle', scheduleViewportUpdate, true);
         for (const eventName of [
             'md-preview-math-rendered',
             'md-preview-hljs-rendered',
             'md-preview-mermaid-rendered'
         ]) {
-            addEventListener(eventName, scheduleLayoutRebuild);
+            addEventListener(eventName, scheduleViewportUpdate);
         }
-        document.fonts?.ready.then(scheduleLayoutRebuild);
-        scheduleLayoutRebuild();
+        document.fonts?.ready.then(scheduleViewportUpdate);
+        scheduleViewportUpdate();
     })();
     """
 }
@@ -607,11 +620,11 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
 
         let task = Task<(readResult: BoundedFileReadResult, text: String, renderedHTML: String), Error> {
             try await BackgroundWork.run(priority: .userInitiated) {
-                try Task.checkCancellation()
+                try BackgroundWork.checkCancellation()
                 let readLimit = target == .jupyterNotebook ? max(maxBytes, 4 * 1024 * 1024) : maxBytes
                 let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: readLimit)
                 let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
-                try Task.checkCancellation()
+                try BackgroundWork.checkCancellation()
 
                 let finalHTML: String
                 switch target {
@@ -671,7 +684,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
                     ).html
                 }
 
-                try Task.checkCancellation()
+                try BackgroundWork.checkCancellation()
                 return (readResult, text, finalHTML)
             }
         }

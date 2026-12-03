@@ -68,8 +68,9 @@ nonisolated enum CodeFenceLanguageDetector {
     private static let cppRegex = compile(#"(?m)^\s*(?:#\s*include\s*<iostream>|(?:using\s+namespace\s+std|std::\w+|(?:cout|cin)\s*(?:<<|>>))\b)"#)
     private static let cRegex = compile(#"(?m)^\s*(?:#\s*include\s*[<"](?:assert|ctype|errno|float|inttypes|limits|math|setjmp|signal|stdarg|stdbool|stddef|stdint|stdio|stdlib|string|time)\.h[>"]|(?:int|void)\s+main\s*\([^)]*\)\s*\{)"#)
     private static let pythonRegex = compile(#"(?m)^\s*(?:async\s+)?def\s+\w+\s*\(|^\s*from\s+\w+[\w.]*\s+import\b|^\s*class\s+\w+\s*[:(]"#)
-    private static let sqlRegex = compile(#"\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\s+(?:TABLE|VIEW|INDEX)|WITH)\b[\s\S]*\b(?:FROM|INTO|WHERE|AS)\b"#)
-    private static let cssBlockRegex = compile(#"(?m)(?:^|\n)\s*(?:[#.]?[A-Za-z][\w-]*)\s*\{[\s\S]*:[\s\S]*\}"#)
+    private static let sqlStartRegex = compile(#"\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\s+(?:TABLE|VIEW|INDEX)|WITH)\b"#)
+    private static let sqlClauseRegex = compile(#"\b(?:FROM|INTO|WHERE|AS)\b"#)
+    private static let cssBlockRegex = compile(#"(?m)(?:^|\n)\s*(?:[#.]?[A-Za-z][\w-]*)\s*\{[^{}:]*:[^{}]*\}"#)
     private static let cssAtRuleRegex = compile(#"@(?:media|keyframes|supports)\b"#)
     private static let jsVarRegex = compile(#"(?m)^\s*(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=\n]+)?\s*="#)
     private static let jsSyntaxRegex = compile(#"\b(?:function\s+\w+\s*\(|console\.(?:log|error|warn)|=>)"#)
@@ -107,7 +108,7 @@ nonisolated enum CodeFenceLanguageDetector {
         if matches(pythonRegex, in: text) {
             return "python"
         }
-        if matches(sqlRegex, in: text) {
+        if matchesSQL(text) {
             return "sql"
         }
         if matches(cssBlockRegex, in: text) || matches(cssAtRuleRegex, in: text) {
@@ -123,6 +124,18 @@ nonisolated enum CodeFenceLanguageDetector {
             return "bash"
         }
         return nil
+    }
+
+    private static func matchesSQL(_ source: String) -> Bool {
+        let nsSource = source as NSString
+        let fullRange = NSRange(location: 0, length: nsSource.length)
+        guard let startMatch = sqlStartRegex.firstMatch(in: source, range: fullRange) else {
+            return false
+        }
+        let suffixStart = NSMaxRange(startMatch.range)
+        guard suffixStart < nsSource.length else { return false }
+        let suffixRange = NSRange(location: suffixStart, length: nsSource.length - suffixStart)
+        return sqlClauseRegex.firstMatch(in: source, range: suffixRange) != nil
     }
 
     private static func matches(_ regex: NSRegularExpression, in source: String) -> Bool {

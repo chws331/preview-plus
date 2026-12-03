@@ -9,30 +9,38 @@ import UniformTypeIdentifiers
 
 @MainActor
 public final class PreviewThumbnailLoader {
+    private struct RequestKey: Hashable, Sendable {
+        let url: URL
+        let pointSize: Int
+    }
+
     private struct InFlightEntry {
+        let requestID: ObjectIdentifier
         let request: QLThumbnailGenerator.Request
         var completions: [@MainActor (NSImage) -> Void]
     }
 
     private final class ActiveRequestTracker: @unchecked Sendable {
         private let lock = NSLock()
-        private var requests: [URL: QLThumbnailGenerator.Request] = [:]
+        private var requests: [RequestKey: (id: ObjectIdentifier, request: QLThumbnailGenerator.Request)] = [:]
 
-        func set(_ request: QLThumbnailGenerator.Request, for url: URL) {
+        func set(_ request: QLThumbnailGenerator.Request, id: ObjectIdentifier, for key: RequestKey) {
             lock.lock()
-            requests[url] = request
+            requests[key] = (id, request)
             lock.unlock()
         }
 
-        func remove(for url: URL) {
+        func remove(requestID: ObjectIdentifier, for key: RequestKey) {
             lock.lock()
-            requests.removeValue(forKey: url)
+            if requests[key]?.id == requestID {
+                requests.removeValue(forKey: key)
+            }
             lock.unlock()
         }
 
         func cancelAll() {
             lock.lock()
-            let current = Array(requests.values)
+            let current = requests.values.map(\.request)
             requests.removeAll()
             lock.unlock()
             for req in current {
@@ -41,14 +49,23 @@ public final class PreviewThumbnailLoader {
         }
     }
 
-    private var typeIconCache: [String: NSImage] = [:]
+    private let typeIconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 512
+        return cache
+    }()
+    private let packageIconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
     private let thumbnailCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 512
         cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
-    private var inFlightRequests: [URL: InFlightEntry] = [:]
+    private var inFlightRequests: [RequestKey: InFlightEntry] = [:]
     private let activeRequestTracker = ActiveRequestTracker()
 
     public init() {}
@@ -68,6 +85,7 @@ public final class PreviewThumbnailLoader {
     public func clearCache() {
         cancelAll()
         thumbnailCache.removeAllObjects()
+        packageIconCache.removeAllObjects()
     }
 
     private func cacheKey(for node: PreviewNode, url: URL, pointSize: CGFloat) -> String {
@@ -88,28 +106,28 @@ public final class PreviewThumbnailLoader {
         }
 
         if node.isPackage, let url = node.fileURL {
-            let pkgKey = "pkg:\(url.path)|\(Int(pointSize.rounded()))"
-            if let cached = typeIconCache[pkgKey] {
+            let pkgKey = "pkg:\(url.path)|\(Int(pointSize.rounded()))" as NSString
+            if let cached = packageIconCache.object(forKey: pkgKey) {
                 return cached
             }
             let rawIcon = NSWorkspace.shared.icon(forFile: url.path)
             let image = (rawIcon.copy() as? NSImage) ?? rawIcon
             image.size = NSSize(width: pointSize, height: pointSize)
-            typeIconCache[pkgKey] = image
+            packageIconCache.setObject(image, forKey: pkgKey)
             return image
         }
 
         let resolvedType = node.contentType
             ?? PreviewNode.inferredContentType(name: node.name, isDirectory: node.isExpandableFolder)
-        let cacheKey = "\(resolvedType.identifier)#\(Int(pointSize))"
-        if let cached = typeIconCache[cacheKey] {
+        let cacheKey = "\(resolvedType.identifier)#\(Int(pointSize.rounded()))" as NSString
+        if let cached = typeIconCache.object(forKey: cacheKey) {
             return cached
         }
 
         let rawIcon = NSWorkspace.shared.icon(for: resolvedType)
         let icon = (rawIcon.copy() as? NSImage) ?? rawIcon
         icon.size = NSSize(width: pointSize, height: pointSize)
-        typeIconCache[cacheKey] = icon
+        typeIconCache.setObject(icon, forKey: cacheKey)
         return icon
     }
 
@@ -137,9 +155,10 @@ public final class PreviewThumbnailLoader {
             return
         }
 
-        if var existing = inFlightRequests[url] {
+        let requestKey = RequestKey(url: url, pointSize: Int(pointSize.rounded()))
+        if var existing = inFlightRequests[requestKey] {
             existing.completions.append(completion)
-            inFlightRequests[url] = existing
+            inFlightRequests[requestKey] = existing
             return
         }
 
@@ -151,15 +170,18 @@ public final class PreviewThumbnailLoader {
             representationTypes: .thumbnail
         )
         request.iconMode = true
-        inFlightRequests[url] = InFlightEntry(request: request, completions: [completion])
-        activeRequestTracker.set(request, for: url)
+        let requestID = ObjectIdentifier(request)
+        inFlightRequests[requestKey] = InFlightEntry(requestID: requestID, request: request, completions: [completion])
+        activeRequestTracker.set(request, id: requestID, for: requestKey)
 
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self] representation, _ in
             let cgImage = representation?.cgImage
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.activeRequestTracker.remove(for: url)
-                guard let entry = self.inFlightRequests.removeValue(forKey: url) else { return }
+                self.activeRequestTracker.remove(requestID: requestID, for: requestKey)
+                guard let currentEntry = self.inFlightRequests[requestKey],
+                      currentEntry.requestID == requestID else { return }
+                self.inFlightRequests.removeValue(forKey: requestKey)
                 guard let cgImage else { return }
                 let nsImage = NSImage(
                     cgImage: cgImage,
@@ -167,7 +189,7 @@ public final class PreviewThumbnailLoader {
                 )
                 let cost = cgImage.bytesPerRow * cgImage.height
                 self.thumbnailCache.setObject(nsImage, forKey: key as NSString, cost: cost)
-                for cb in entry.completions {
+                for cb in currentEntry.completions {
                     cb(nsImage)
                 }
             }

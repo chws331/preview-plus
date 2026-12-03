@@ -178,7 +178,9 @@ final class StructuredTreePreviewView: NSView {
 
         outlineView.reloadData()
         var budget = Self.maxExpandedNodes
+        outlineView.beginUpdates()
         expand(nodes: root.children, remainingDepth: max(0, defaultExpandDepth), budget: &budget)
+        outlineView.endUpdates()
         scrollView.contentView.scroll(to: .zero)
         scrollView.reflectScrolledClipView(scrollView.contentView)
         assert(QuickLookFirstResponderPolicy.claimsFirstResponderOnLoad == false)
@@ -200,7 +202,9 @@ final class StructuredTreePreviewView: NSView {
         guard let rootNode else { return }
         var budget = Self.maxExpandedNodes
         let topNodes = rootNode.isExpandable ? rootNode.children : [rootNode]
+        outlineView.beginUpdates()
         expand(nodes: topNodes, remainingDepth: Int.max, budget: &budget)
+        outlineView.endUpdates()
     }
 
     @objc private func collapseAll(_ _: NSButton) {

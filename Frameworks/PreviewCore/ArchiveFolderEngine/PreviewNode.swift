@@ -218,6 +218,7 @@ public struct ArchiveTreeSummary: Equatable, Sendable {
 
 public enum ArchiveTreeBuilder {
     public static let maximumEntries = 100_000
+    public static let maximumDepth = 128
 
     public static func saturatingAdd(_ lhs: Int64, _ rhs: Int64) -> Int64 {
         let (result, overflow) = lhs.addingReportingOverflow(rhs)
@@ -273,14 +274,27 @@ public enum ArchiveTreeBuilder {
             isEncrypted: false
         )
         var hasEncryptedEntries = false
+        var effectiveTruncated = isTruncated
+        let folderKindDescription = PreviewNode.resolvedKindDescription(for: .folder, name: "", isDirectory: true)
+        var fileMetadataCache: [String: (type: UTType, kind: String)] = [:]
 
         for entry in rawEntries {
             if entry.isEncrypted {
                 hasEncryptedEntries = true
             }
 
-            let components = normalizedComponents(for: entry.path)
-            guard !components.isEmpty else { continue }
+            let rawComponents = normalizedComponents(for: entry.path)
+            guard !rawComponents.isEmpty else { continue }
+
+            let components: [String]
+            if rawComponents.count > maximumDepth {
+                effectiveTruncated = true
+                let head = rawComponents.prefix(maximumDepth - 1)
+                let tail = rawComponents.dropFirst(maximumDepth - 1).joined(separator: "/")
+                components = Array(head) + [tail]
+            } else {
+                components = rawComponents
+            }
 
             let entryContainsHiddenComponent = components.contains(where: PreviewNode.isHiddenFilename)
             if !showsHiddenFiles && entryContainsHiddenComponent {
@@ -322,6 +336,16 @@ public enum ArchiveTreeBuilder {
 
             if !looksLikeDirectory, let filename = components.last {
                 let filePath = builtPath.isEmpty ? filename : "\(builtPath)/\(filename)"
+                let ext = (filename as NSString).pathExtension.lowercased()
+                let metadata: (type: UTType, kind: String)
+                if let cached = fileMetadataCache[ext] {
+                    metadata = cached
+                } else {
+                    let inferredType = PreviewNode.inferredContentType(name: filename, isDirectory: false)
+                    let kind = PreviewNode.resolvedKindDescription(for: inferredType, name: filename, isDirectory: false)
+                    metadata = (inferredType, kind)
+                    fileMetadataCache[ext] = metadata
+                }
                 let fileNode = PreviewNode(
                     name: filename,
                     relativePath: filePath,
@@ -331,6 +355,8 @@ public enum ArchiveTreeBuilder {
                     isEncrypted: entry.isEncrypted,
                     byteSize: entry.uncompressedSize,
                     modifiedDate: entry.modifiedDate,
+                    contentType: metadata.type,
+                    kindDescription: metadata.kind,
                     children: nil
                 )
                 cursor.childFiles[filename] = fileNode
@@ -341,47 +367,77 @@ public enum ArchiveTreeBuilder {
         var totalFolders = 0
         var totalBytes: Int64 = 0
 
-        func materialize(_ folder: BuilderFolder) -> [PreviewNode] {
-            var list: [PreviewNode] = []
-            list.reserveCapacity(folder.childFolders.count + folder.childFiles.count)
-
-            for sub in folder.childFolders.values {
-                totalFolders += 1
-                let subChildren = materialize(sub)
-                let summedSize = subChildren.reduce(into: Int64(0)) { acc, node in
-                    acc = ArchiveTreeBuilder.saturatingAdd(acc, node.byteSize ?? 0)
-                }
-                let latestChildDate = subChildren.compactMap(\.modifiedDate).max()
-                let folderNode = PreviewNode(
-                    name: sub.name,
-                    relativePath: sub.relativePath,
-                    fileURL: nil,
-                    isDirectory: true,
-                    isHidden: sub.isHidden,
-                    isEncrypted: sub.isEncrypted,
-                    byteSize: summedSize,
-                    modifiedDate: sub.modifiedDate ?? latestChildDate,
-                    children: subChildren
-                )
-                list.append(folderNode)
-            }
-
-            for fileNode in folder.childFiles.values {
-                totalFiles += 1
-                totalBytes = ArchiveTreeBuilder.saturatingAdd(totalBytes, fileNode.byteSize ?? 0)
-                list.append(fileNode)
-            }
-
-            return PreviewNode.sorted(list, by: sortField, ascending: sortAscending)
+        struct MaterializeFrame {
+            let folder: BuilderFolder
+            let visitedChildren: Bool
         }
 
-        let roots = materialize(rootBucket)
+        var stack: [MaterializeFrame] = [MaterializeFrame(folder: rootBucket, visitedChildren: false)]
+        var materializedChildrenByFolder: [ObjectIdentifier: [PreviewNode]] = [:]
+
+        while let frame = stack.popLast() {
+            let folder = frame.folder
+            if !frame.visitedChildren {
+                stack.append(MaterializeFrame(folder: folder, visitedChildren: true))
+                for sub in folder.childFolders.values {
+                    stack.append(MaterializeFrame(folder: sub, visitedChildren: false))
+                }
+            } else {
+                var list: [PreviewNode] = []
+                list.reserveCapacity(folder.childFolders.count + folder.childFiles.count)
+
+                for sub in folder.childFolders.values {
+                    totalFolders += 1
+                    let subChildren = materializedChildrenByFolder.removeValue(forKey: ObjectIdentifier(sub)) ?? []
+                    var summedSize: Int64 = 0
+                    var latestChildDate: Date?
+                    for child in subChildren {
+                        summedSize = ArchiveTreeBuilder.saturatingAdd(summedSize, child.byteSize ?? 0)
+                        if let date = child.modifiedDate {
+                            if let currentLatest = latestChildDate {
+                                if date > currentLatest { latestChildDate = date }
+                            } else {
+                                latestChildDate = date
+                            }
+                        }
+                    }
+                    let folderNode = PreviewNode(
+                        name: sub.name,
+                        relativePath: sub.relativePath,
+                        fileURL: nil,
+                        isDirectory: true,
+                        isHidden: sub.isHidden,
+                        isEncrypted: sub.isEncrypted,
+                        byteSize: summedSize,
+                        modifiedDate: sub.modifiedDate ?? latestChildDate,
+                        contentType: .folder,
+                        kindDescription: folderKindDescription,
+                        children: subChildren
+                    )
+                    list.append(folderNode)
+                }
+
+                for fileNode in folder.childFiles.values {
+                    totalFiles += 1
+                    totalBytes = ArchiveTreeBuilder.saturatingAdd(totalBytes, fileNode.byteSize ?? 0)
+                    list.append(fileNode)
+                }
+
+                materializedChildrenByFolder[ObjectIdentifier(folder)] = PreviewNode.sorted(
+                    list,
+                    by: sortField,
+                    ascending: sortAscending
+                )
+            }
+        }
+
+        let roots = materializedChildrenByFolder.removeValue(forKey: ObjectIdentifier(rootBucket)) ?? []
         let summary = ArchiveTreeSummary(
             fileCount: totalFiles,
             folderCount: totalFolders,
             totalUncompressedBytes: totalBytes,
             hasEncryptedEntries: hasEncryptedEntries,
-            isTruncated: isTruncated
+            isTruncated: effectiveTruncated
         )
         return (roots, summary)
     }
@@ -391,10 +447,13 @@ public enum ArchiveTreeBuilder {
         by field: FolderPreviewSortField,
         ascending: Bool
     ) -> [PreviewNode] {
-        for node in nodes where node.isDirectory {
-            if let children = node.children {
-                node.children = resortTree(children, by: field, ascending: ascending)
+        var stack: [PreviewNode] = nodes.filter(\.isDirectory)
+        while let node = stack.popLast() {
+            guard let children = node.children else { continue }
+            for child in children where child.isDirectory {
+                stack.append(child)
             }
+            node.children = PreviewNode.sorted(children, by: field, ascending: ascending)
         }
         return PreviewNode.sorted(nodes, by: field, ascending: ascending)
     }

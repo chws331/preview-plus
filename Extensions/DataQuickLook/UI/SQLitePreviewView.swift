@@ -26,8 +26,10 @@ final class SQLitePreviewView: NSView {
     private var databaseURL: URL?
     private var tables: [SQLiteTableInfo] = []
     private var currentQuery: SQLiteQueryResult?
+    private var cachedQueries: [String: SQLiteQueryResult] = [:]
     private var maxRows = 500
     private var queryTask: Task<Void, Never>?
+    private var queryGeneration: UInt64 = 0
     private var isApplyingProgrammaticSelection = false
     private var needsInitialSplitPosition = false
 
@@ -185,10 +187,14 @@ final class SQLitePreviewView: NSView {
         maxRows: Int,
         appearanceMode: AppearanceMode
     ) {
-        queryTask?.cancel()
+        cancelPendingQueries()
         databaseURL = url
         self.tables = tables
         self.maxRows = maxRows
+        cachedQueries.removeAll()
+        if let first = tables.first, let initialQuery {
+            cachedQueries[first.name] = initialQuery
+        }
         tablesListView.hasUserClickedInside = false
         rowsTableView.hasUserClickedInside = false
         appearance = appearanceMode.preferredNSAppearance
@@ -274,6 +280,7 @@ final class SQLitePreviewView: NSView {
     }
 
     func cancelPendingQueries() {
+        queryGeneration &+= 1
         queryTask?.cancel()
         queryTask = nil
     }
@@ -281,19 +288,32 @@ final class SQLitePreviewView: NSView {
     private func loadTable(at index: Int) {
         guard tables.indices.contains(index), let url = databaseURL else { return }
         let table = tables[index]
+        if let cached = cachedQueries[table.name] {
+            cancelPendingQueries()
+            applyQueryResult(cached, errorMessage: nil, for: table)
+            return
+        }
         let limit = maxRows
         queryTask?.cancel()
+        queryGeneration &+= 1
+        let generation = queryGeneration
         queryTask = Task { [weak self] in
+            defer {
+                if let self, self.queryGeneration == generation {
+                    self.queryTask = nil
+                }
+            }
             do {
                 let result = try await BackgroundWork.run(priority: .userInitiated) {
                     try SQLiteReader.previewTable(named: table.name, at: url, maxRows: limit)
                 }
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.queryGeneration == generation else { return }
+                self.cachedQueries[table.name] = result
                 self.applyQueryResult(result, errorMessage: nil, for: table)
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.queryGeneration == generation else { return }
                 self.applyQueryResult(nil, errorMessage: error.localizedDescription, for: table)
             }
         }

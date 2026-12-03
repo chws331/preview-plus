@@ -10,7 +10,7 @@
 		<string>ko</string>
 	</array>
 	<key>PreviewPlusAppGroupIdentifier</key>
-	<string>$(DEVELOPMENT_TEAM).app.previewplus</string>
+	<string>$(DEVELOPMENT_TEAM).app.previewplus$(BUNDLE_ID_SUFFIX)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>
@@ -24,7 +24,6 @@
 				<string>app.previewplus.jsonl</string>
 				<string>public.ndjson</string>
 				<string>com.apple.property-list</string>
-				<string>com.apple.xml-property-list</string>
 				<string>com.apple.binary-property-list</string>
 				<string>com.apple.xcode.strings-dictionary</string>
 				<string>com.apple.mobileprovision</string>

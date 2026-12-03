@@ -372,11 +372,12 @@ struct PreviewTargetClassifierTests {
         #expect(!codeInfo.rawTypes.contains("public.svg-image"))
         #expect(!codeInfo.rawTypes.contains("public.data"))
         #expect(!codeInfo.rawTypes.contains("public.plain-text"))
-        for ext in ["toml", "ini", "xcconfig", "diff", "patch", "ts", "mts", "vtt", "metal", "glsl", "hlsl", "pbxproj", "strings", "mk", "makefile", "xsl", "xslt", "bash", "zsh", "java", "r", "sql", "entitlements", "log"] {
+        for ext in ["toml", "ini", "xcconfig", "diff", "patch", "ts", "mts", "mjs", "vtt", "metal", "glsl", "hlsl", "pbxproj", "strings", "mk", "make", "mak", "gmk", "makefile", "xsl", "xslt", "bash", "zsh", "java", "r", "sql", "entitlements", "log"] {
             #expect(isCovered(ext, in: codeInfo), "CodeQuickLook Info.plist missing coverage for .\(ext)")
         }
 
         let dataInfo = try infoPlistDetails(for: "DataQuickLook")
+        #expect(!dataInfo.rawTypes.contains("com.apple.xml-property-list"))
         for ext in ["ndjson", "json", "geojson", "plist", "stringsdict", "tsv", "mobileprovision", "provisionprofile"] {
             #expect(isCovered(ext, in: dataInfo), "DataQuickLook Info.plist missing coverage for .\(ext)")
         }
@@ -385,5 +386,47 @@ struct PreviewTargetClassifierTests {
         for ext in ["txz", "tbz2", "pkg", "iso", "ipa", "apk", "jar", "cab", "cpio", "lzma", "lz", "Z", "bzip2", "lha", "lzh"] {
             #expect(isCovered(ext, in: archiveInfo), "ArchiveFolderQuickLook Info.plist missing coverage for .\(ext)")
         }
+
+        let markdownInfo = try infoPlistDetails(for: "MarkdownQuickLook")
+        for ext in ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdtxt", "mdtext", "mdx", "mmd", "mermaid", "ipynb"] {
+            #expect(isCovered(ext, in: markdownInfo), "MarkdownQuickLook Info.plist missing coverage for .\(ext)")
+        }
+
+        // Verify zero duplicate filename extensions across MarkdownQuickLook UTImportedTypeDeclarations
+        let mdPlistURL = plugInsURL
+            .appendingPathComponent("MarkdownQuickLook.appex")
+            .appendingPathComponent("Contents/Info.plist")
+        let mdPlist = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: mdPlistURL), format: nil) as? [String: Any])
+        let mdImported = mdPlist["UTImportedTypeDeclarations"] as? [[String: Any]] ?? []
+        var seenMDExts = Set<String>()
+        for decl in mdImported {
+            if let tagSpec = decl["UTTypeTagSpecification"] as? [String: Any],
+               let exts = tagSpec["public.filename-extension"] as? [String] {
+                for ext in exts.map({ $0.lowercased() }) {
+                    #expect(!seenMDExts.contains(ext), "Duplicate UTImportedTypeDeclarations extension .\(ext) in MarkdownQuickLook")
+                    seenMDExts.insert(ext)
+                }
+            }
+        }
+
+        // Verify QLSupportedContentTypes are mutually exclusive across all 4 extensions
+        let allSets: [(String, Set<String>)] = [
+            ("ArchiveFolderQuickLook", archiveInfo.rawTypes),
+            ("MarkdownQuickLook", markdownInfo.rawTypes),
+            ("CodeQuickLook", codeInfo.rawTypes),
+            ("DataQuickLook", dataInfo.rawTypes),
+        ]
+        for i in 0..<allSets.count {
+            for j in (i + 1)..<allSets.count {
+                let overlap = allSets[i].1.intersection(allSets[j].1)
+                #expect(overlap.isEmpty, "QLSupportedContentTypes overlap between \(allSets[i].0) and \(allSets[j].0): \(overlap)")
+            }
+        }
+
+        // Debug builds must isolate App Group ID from Release
+        #if DEBUG
+        let appGroup = PreviewPreferencesStore.appGroupIdentifier()
+        #expect(appGroup?.hasSuffix(".dev") == true, "Expected Debug App Group ID to carry .dev suffix, got \(appGroup ?? "nil")")
+        #endif
     }
 }

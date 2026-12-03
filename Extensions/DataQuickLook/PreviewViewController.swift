@@ -10,6 +10,144 @@ import PreviewCore
 import Quartz
 
 @MainActor
+private final class RawDataFallbackView: NSView {
+    private let headerBar = PreviewHeaderBarView()
+    private let truncationBanner = TruncationBannerView()
+    private let scrollView = NSScrollView()
+    private let textView: FocusSafeTextView = RawDataFallbackView.makeTextView()
+
+    private static func makeTextView() -> FocusSafeTextView {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        layoutManager.allowsNonContiguousLayout = true
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(
+            containerSize: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        )
+        layoutManager.addTextContainer(container)
+        return FocusSafeTextView(frame: .zero, textContainer: container)
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setupHierarchy()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupHierarchy() {
+        wantsLayer = true
+
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.allowsUndo = false
+        textView.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        textView.textContainerInset = NSSize(width: 12, height: 12)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 200, height: 100)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.documentView = textView
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+
+        addSubview(headerBar)
+        addSubview(truncationBanner)
+        addSubview(scrollView)
+
+        NSLayoutConstraint.activate([
+            headerBar.topAnchor.constraint(equalTo: topAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            truncationBanner.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
+            truncationBanner.leadingAnchor.constraint(equalTo: leadingAnchor),
+            truncationBanner.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: truncationBanner.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateNativeSurfaceColors()
+    }
+
+    override func layout() {
+        super.layout()
+        let contentBounds = scrollView.contentView.bounds
+        let width = max(200, contentBounds.width)
+        if abs(textView.frame.width - width) > 0.5 {
+            textView.frame.size.width = width
+            textView.textContainer?.containerSize = NSSize(
+                width: max(1, width - textView.textContainerInset.width * 2),
+                height: .greatestFiniteMagnitude
+            )
+        }
+    }
+
+    private func updateNativeSurfaceColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            headerBar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        }
+        textView.backgroundColor = .textBackgroundColor
+        textView.textColor = .labelColor
+        scrollView.backgroundColor = .textBackgroundColor
+    }
+
+    func display(
+        url: URL,
+        format: PreviewDataFormat,
+        readResult: BoundedFileReadResult,
+        text: String,
+        appearanceMode: AppearanceMode
+    ) {
+        appearance = appearanceMode.preferredNSAppearance
+        textView.hasUserClickedInside = false
+        let sizeText = PreviewFormatting.fileByteFormatter.string(fromByteCount: readResult.totalFileSize)
+        headerBar.configure(
+            badge: format.badgeTitle,
+            title: url.lastPathComponent,
+            subtitle: sizeText
+        )
+        updateNativeSurfaceColors()
+
+        if readResult.isTruncated {
+            truncationBanner.configure(displayedBytes: readResult.data.count, totalBytes: readResult.totalFileSize)
+            truncationBanner.setBannerVisible(true)
+        } else {
+            truncationBanner.setBannerVisible(false)
+        }
+
+        let width = max(200, scrollView.contentView.bounds.width > 0 ? scrollView.contentView.bounds.width : bounds.width)
+        textView.frame.size.width = width
+        textView.textContainer?.containerSize = NSSize(
+            width: max(1, width - textView.textContainerInset.width * 2),
+            height: .greatestFiniteMagnitude
+        )
+        textView.string = text
+        if let layoutManager = textView.layoutManager, let textContainer = textView.textContainer {
+            layoutManager.ensureLayout(forBoundingRect: scrollView.documentVisibleRect, in: textContainer)
+        }
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+}
+
+@MainActor
 final class PreviewViewController: NSViewController, QLPreviewingController {
     private static let preferredSize = NSSize(width: 820, height: 560)
 
@@ -17,10 +155,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     private lazy var treeView = StructuredTreePreviewView()
     private lazy var tableView = TabularDataPreviewView()
     private lazy var sqliteView = SQLitePreviewView()
-    private lazy var fallbackScrollView = NSScrollView()
-    private lazy var fallbackTextView = FocusSafeTextView(
-        frame: NSRect(origin: .zero, size: NSSize(width: 820, height: 560))
-    )
+    private lazy var fallbackView = RawDataFallbackView()
 
     private var activeTask: Task<Void, Error>?
     private var renderGeneration = 0
@@ -60,34 +195,21 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         activeView = target
     }
 
-    private func showRawFallback(text: String, appearanceMode: AppearanceMode) {
-        fallbackScrollView.appearance = appearanceMode.preferredNSAppearance
-        fallbackTextView.isEditable = false
-        fallbackTextView.isSelectable = true
-        fallbackTextView.allowsUndo = false
-        fallbackTextView.hasUserClickedInside = false
-        fallbackTextView.backgroundColor = .textBackgroundColor
-        fallbackTextView.textColor = .labelColor
-        fallbackTextView.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
-        fallbackTextView.textContainerInset = NSSize(width: 12, height: 12)
-        fallbackTextView.isVerticallyResizable = true
-        fallbackTextView.isHorizontallyResizable = true
-        fallbackTextView.autoresizingMask = [.width]
-        fallbackTextView.minSize = NSSize(width: 200, height: 100)
-        fallbackTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        fallbackTextView.textContainer?.widthTracksTextView = true
-        fallbackTextView.frame = NSRect(origin: .zero, size: Self.preferredSize)
-        fallbackTextView.string = text
-        fallbackTextView.sizeToFit()
-
-        fallbackScrollView.documentView = fallbackTextView
-        fallbackScrollView.hasVerticalScroller = true
-        fallbackScrollView.hasHorizontalScroller = true
-        fallbackScrollView.autohidesScrollers = true
-        fallbackScrollView.borderType = .noBorder
-        fallbackScrollView.backgroundColor = .textBackgroundColor
-
-        showChildView(fallbackScrollView)
+    private func showRawFallback(
+        url: URL,
+        format: PreviewDataFormat,
+        readResult: BoundedFileReadResult,
+        text: String,
+        appearanceMode: AppearanceMode
+    ) {
+        showChildView(fallbackView)
+        fallbackView.display(
+            url: url,
+            format: format,
+            readResult: readResult,
+            text: text,
+            appearanceMode: appearanceMode
+        )
     }
 
     func preparePreviewOfFile(at url: URL) async throws {
@@ -116,9 +238,26 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                     try BoundedFileReader.readPrefix(of: url, maxBytes: limits.maxTextPreviewBytes)
                 }
                 try Task.checkCancellation()
+                if readResult.isTruncated {
+                    let prefix = await BackgroundWork.run(priority: .userInitiated) {
+                        BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: true)
+                    }
+                    try Task.checkCancellation()
+                    guard generation == self.renderGeneration else { throw CancellationError() }
+                    self.showRawFallback(
+                        url: url,
+                        format: format,
+                        readResult: readResult,
+                        text: prefix,
+                        appearanceMode: appearanceMode
+                    )
+                    return
+                }
                 do {
                     let root = try await BackgroundWork.run(priority: .userInitiated) {
-                        try StructuredDataNode.parseJSON(data: readResult.data)
+                        let node = try StructuredDataNode.parseJSON(data: readResult.data)
+                        node.prewarm(depth: dataSettings.jsonDefaultExpandDepth, maxNodes: 2_000)
+                        return node
                     }
                     try Task.checkCancellation()
                     guard generation == self.renderGeneration else { throw CancellationError() }
@@ -136,7 +275,13 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                 } catch {
                     guard generation == self.renderGeneration else { throw CancellationError() }
                     let prefix = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
-                    self.showRawFallback(text: prefix, appearanceMode: appearanceMode)
+                    self.showRawFallback(
+                        url: url,
+                        format: format,
+                        readResult: readResult,
+                        text: prefix,
+                        appearanceMode: appearanceMode
+                    )
                 }
 
             case .jsonLines:
@@ -147,7 +292,9 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                 do {
                     let (root, isRowTruncated) = try await BackgroundWork.run(priority: .userInitiated) { () throws -> (StructuredDataNode, Bool) in
                         let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
-                        return try StructuredDataNode.parseJSONLines(text: text, maxLines: limits.maxDataTableRows)
+                        let parsed = try StructuredDataNode.parseJSONLines(text: text, maxLines: limits.maxDataTableRows)
+                        parsed.root.prewarm(depth: dataSettings.jsonDefaultExpandDepth, maxNodes: 2_000)
+                        return parsed
                     }
                     try Task.checkCancellation()
                     guard generation == self.renderGeneration else { throw CancellationError() }
@@ -166,7 +313,13 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                 } catch {
                     guard generation == self.renderGeneration else { throw CancellationError() }
                     let prefix = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
-                    self.showRawFallback(text: prefix, appearanceMode: appearanceMode)
+                    self.showRawFallback(
+                        url: url,
+                        format: format,
+                        readResult: readResult,
+                        text: prefix,
+                        appearanceMode: appearanceMode
+                    )
                 }
 
             case .plist, .provisioningProfile:
@@ -177,9 +330,11 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                 try Task.checkCancellation()
                 do {
                     let root = try await BackgroundWork.run(priority: .userInitiated) {
-                        format == .provisioningProfile
+                        let node = format == .provisioningProfile
                             ? try StructuredDataNode.parseProvisioningProfile(data: readResult.data)
                             : try StructuredDataNode.parsePropertyList(data: readResult.data)
+                        node.prewarm(depth: dataSettings.jsonDefaultExpandDepth, maxNodes: 2_000)
+                        return node
                     }
                     try Task.checkCancellation()
                     guard generation == self.renderGeneration else { throw CancellationError() }
@@ -198,7 +353,13 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                     guard generation == self.renderGeneration else { throw CancellationError() }
                     if !BoundedFileReader.looksBinary(readResult.data) {
                         let prefix = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
-                        self.showRawFallback(text: prefix, appearanceMode: appearanceMode)
+                        self.showRawFallback(
+                            url: url,
+                            format: format,
+                            readResult: readResult,
+                            text: prefix,
+                            appearanceMode: appearanceMode
+                        )
                     } else {
                         throw error
                     }
@@ -207,7 +368,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             case .tsv, .psv, .dsv:
                 let (readResult, table) = try await BackgroundWork.run(priority: .userInitiated) { () throws -> (BoundedFileReadResult, CSVTable) in
                     let readResult = try BoundedFileReader.readPrefix(of: url, maxBytes: limits.maxTextPreviewBytes)
-                    try Task.checkCancellation()
+                    try BackgroundWork.checkCancellation()
                     let text = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
                     let delimiter: Character
                     switch format {
@@ -253,19 +414,16 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             }
         }
         activeTask = task
-
-        do {
-            try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: {
-                task.cancel()
-            }
-            activeTask = nil
-        } catch {
+        defer {
             if generation == renderGeneration {
                 activeTask = nil
             }
-            throw error
+        }
+
+        try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 }

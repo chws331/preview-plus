@@ -13,6 +13,7 @@ import Quartz
 final class PreviewViewController: NSViewController, QLPreviewingController {
     private let previewView = CodePreviewView()
     private var activeTask: Task<(readResult: BoundedFileReadResult, source: String, highlightResult: CodeHighlightResult), Error>?
+    private var rehighlightTask: Task<Void, Never>?
     private var renderGeneration = 0
 
     override func loadView() {
@@ -33,6 +34,8 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         super.viewWillDisappear()
         activeTask?.cancel()
         activeTask = nil
+        rehighlightTask?.cancel()
+        rehighlightTask = nil
     }
 
     func preparePreviewOfFile(at url: URL) async throws {
@@ -45,6 +48,8 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 
         loadViewIfNeeded()
         activeTask?.cancel()
+        rehighlightTask?.cancel()
+        rehighlightTask = nil
         renderGeneration += 1
         let generation = renderGeneration
 
@@ -61,7 +66,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 
         let task = Task {
             try await BackgroundWork.run(priority: .userInitiated) { () throws -> (readResult: BoundedFileReadResult, source: String, highlightResult: CodeHighlightResult) in
-                try Task.checkCancellation()
+                try BackgroundWork.checkCancellation()
                 let ext = url.pathExtension.lowercased()
                 let readResult: BoundedFileReadResult
                 if ext == "ts" || ext == "mts" {
@@ -85,7 +90,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                     }
                     readResult = fullPrefix
                 }
-                try Task.checkCancellation()
+                try BackgroundWork.checkCancellation()
                 let source = BoundedFileReader.decodeUTF8Prefix(from: readResult.data, isTruncated: readResult.isTruncated)
                 let highlightResult = CodeSyntaxHighlighter.highlight(
                     source: source,
@@ -101,30 +106,42 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             }
         }
         activeTask = task
+        defer {
+            if generation == renderGeneration {
+                activeTask = nil
+            }
+        }
 
         let payload = try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {
             task.cancel()
         }
-        activeTask = nil
         try Task.checkCancellation()
         guard generation == renderGeneration else { throw CancellationError() }
 
         preferredContentSize = CodePreviewView.preferredSize
+        let source = payload.source
         previewView.onColorSchemeDidChange = { [weak self] newScheme in
             guard let self, generation == self.renderGeneration else { return }
-            let rehighlight = CodeSyntaxHighlighter.highlight(
-                source: payload.source,
-                descriptor: descriptor,
-                colorScheme: newScheme,
-                fontSize: CGFloat(settings.fontSize),
-                tabWidth: settings.tabWidth,
-                precomputedFont: typography.font,
-                precomputedBoldFont: typography.boldFont,
-                precomputedTabInterval: typography.tabInterval
-            )
-            self.previewView.updateAttributedText(rehighlight.attributedString)
+            self.rehighlightTask?.cancel()
+            self.rehighlightTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let rehighlight = await BackgroundWork.run(priority: .userInitiated) {
+                    CodeSyntaxHighlighter.highlight(
+                        source: source,
+                        descriptor: descriptor,
+                        colorScheme: newScheme,
+                        fontSize: CGFloat(settings.fontSize),
+                        tabWidth: settings.tabWidth,
+                        precomputedFont: typography.font,
+                        precomputedBoldFont: typography.boldFont,
+                        precomputedTabInterval: typography.tabInterval
+                    )
+                }
+                guard !Task.isCancelled, generation == self.renderGeneration else { return }
+                self.previewView.updateAttributedText(rehighlight.attributedString)
+            }
         }
         previewView.display(
             url: url,

@@ -96,7 +96,11 @@ nonisolated enum MarkdownHighlightSource {
     ]
 
     static func preparing(_ markdown: String) -> String {
-        guard markdown.contains("==") else { return markdown }
+        preparingWithDocument(markdown).markdown
+    }
+
+    static func preparingWithDocument(_ markdown: String) -> (markdown: String, document: Document?) {
+        guard markdown.contains("==") else { return (markdown, nil) }
         let characters = Array(markdown)
 
         var protected = Array(repeating: false, count: characters.count)
@@ -142,7 +146,7 @@ nonisolated enum MarkdownHighlightSource {
                 if candidateDelimiters >= 2 { break }
             }
         }
-        guard candidateDelimiters >= 2 else { return markdown }
+        guard candidateDelimiters >= 2 else { return (markdown, nil) }
 
         let initialDocument = Document(parsing: markdown)
         let initialOffsetMap = SourceOffsetMap(characters: characters)
@@ -209,7 +213,7 @@ nonisolated enum MarkdownHighlightSource {
             }
         }
 
-        guard !delimiters.isEmpty else { return markdown }
+        guard !delimiters.isEmpty else { return (markdown, initialDocument) }
 
         var openDelimiters: [Delimiter] = []
         var replacements: [Int: String] = [:]
@@ -230,7 +234,7 @@ nonisolated enum MarkdownHighlightSource {
             }
         }
 
-        guard !replacements.isEmpty else { return markdown }
+        guard !replacements.isEmpty else { return (markdown, initialDocument) }
         var rewritten = characters
         for (start, token) in replacements {
             let tokenCharacters = Array(token)
@@ -246,19 +250,27 @@ nonisolated enum MarkdownHighlightSource {
     }
 
     private static func restoringRejectedPairs(in characters: [Character],
-                                               pairs: [HighlightPair]) -> String {
-        let scopes = parsedTextScopes(in: characters)
+                                               pairs: [HighlightPair]) -> (markdown: String, document: Document?) {
+        let parsedString = String(characters)
+        let document = Document(parsing: parsedString)
+        let offsetMap = SourceOffsetMap(characters: characters)
+        let scopes = parsedTextScopes(from: document, offsetMap: offsetMap)
         var restored = characters
+        var didRestore = false
         for pair in pairs {
             let openingScope = scope(containing: pair.opening, in: scopes)
             let closingScope = scope(containing: pair.closing, in: scopes)
             guard let openingScope, openingScope == closingScope else {
                 restoreDelimiter(at: pair.opening, in: &restored)
                 restoreDelimiter(at: pair.closing, in: &restored)
+                didRestore = true
                 continue
             }
         }
-        return String(restored)
+        if didRestore {
+            return (String(restored), nil)
+        }
+        return (parsedString, document)
     }
 
     private static func parsedTextScopes(in characters: [Character]) -> [ParsedTextScope] {
@@ -796,8 +808,8 @@ nonisolated struct EscapingHTMLFormatter: MarkupWalker {
                        sourceMarkdown: String? = nil,
                        highlightsCode: Bool = true,
                        strictLineBreaks: Bool = false) -> String {
-        let preparedMarkdown = MarkdownHighlightSource.preparing(markdown)
-        let document = Document(parsing: preparedMarkdown)
+        let (preparedMarkdown, parsedDocument) = MarkdownHighlightSource.preparingWithDocument(markdown)
+        let document = parsedDocument ?? Document(parsing: preparedMarkdown)
         var walker = EscapingHTMLFormatter(
             sourceLineOffset: sourceLineOffset,
             sourceMarkdown: sourceMarkdown ?? markdown,

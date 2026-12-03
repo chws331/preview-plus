@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>PreviewPlusAppGroupIdentifier</key>
-	<string>$(DEVELOPMENT_TEAM).app.previewplus</string>
+	<string>$(DEVELOPMENT_TEAM).app.previewplus$(BUNDLE_ID_SUFFIX)</string>
 </dict>
 </plist>

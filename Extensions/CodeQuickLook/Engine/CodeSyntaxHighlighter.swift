@@ -418,7 +418,7 @@ enum CodeSyntaxHighlighter {
     // MARK: - Key-Value (YAML / TOML / INI / .env)
 
     private static let kvSectionRegex = try! NSRegularExpression(pattern: #"^[ \t]*\[[^\]\r\n]+\][ \t]*$"#)
-    private static let kvKeyRegex = try! NSRegularExpression(pattern: #"^[ \t-]*([A-Za-z0-9_.-]+)[ \t]*[:=]"#)
+    private static let kvKeyRegex = try! NSRegularExpression(pattern: #"^[ \t]*(?:-[ \t]+)*([A-Za-z0-9_.-]+)[ \t]*[:=]"#)
     private static let kvNumberRegex = try! NSRegularExpression(pattern: #"(?<=[:=\s])-?\b\d+(?:\.\d+)?\b"#)
 
     private static func highlightKeyValue(

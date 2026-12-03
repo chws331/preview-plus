@@ -227,6 +227,9 @@ final class CodePreviewView: NSView {
             textView.minSize = available
             textView.textContainer?.widthTracksTextView = true
             textView.frame.size.width = available.width
+            if textView.frame.height < available.height {
+                textView.frame.size.height = available.height
+            }
             textView.textContainer?.containerSize = NSSize(
                 width: wrappedContainerWidth(for: available.width),
                 height: .greatestFiniteMagnitude
@@ -240,9 +243,15 @@ final class CodePreviewView: NSView {
                 width: CGFloat.greatestFiniteMagnitude,
                 height: .greatestFiniteMagnitude
             )
+            if textView.frame.width < available.width || textView.frame.height < available.height {
+                textView.frame.size.width = max(textView.frame.width, available.width)
+                textView.frame.size.height = max(textView.frame.height, available.height)
+            }
         }
 
-        textView.sizeToFit()
+        if let layoutManager = textView.layoutManager, let textContainer = textView.textContainer {
+            layoutManager.ensureLayout(forBoundingRect: scrollView.documentVisibleRect, in: textContainer)
+        }
         lineNumberRuler?.needsDisplay = true
     }
 
@@ -259,10 +268,11 @@ final class CodePreviewView: NSView {
                     width: wrappedContainerWidth(for: available.width),
                     height: .greatestFiniteMagnitude
                 )
-                textView.sizeToFit()
+            }
+            if textView.frame.height < available.height {
+                textView.frame.size.height = available.height
             }
         } else {
-            textView.sizeToFit()
             if textView.frame.width < available.width || textView.frame.height < available.height {
                 textView.frame.size.width = max(textView.frame.width, available.width)
                 textView.frame.size.height = max(textView.frame.height, available.height)

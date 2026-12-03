@@ -177,12 +177,20 @@ nonisolated extension MarkdownHTML {
     }
 
     static func jsonSafeScriptLiteral(_ value: String) -> String {
-        javaScriptStringLiteral(value)
-            .replacingOccurrences(of: "<", with: "\\u003C")
-            .replacingOccurrences(of: ">", with: "\\u003E")
-            .replacingOccurrences(of: "&", with: "\\u0026")
-            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
-            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        let literal = javaScriptStringLiteral(value)
+        var escaped = ""
+        escaped.reserveCapacity(literal.utf8.count)
+        for scalar in literal.unicodeScalars {
+            switch scalar.value {
+            case 0x3C: escaped += "\\u003C"
+            case 0x3E: escaped += "\\u003E"
+            case 0x26: escaped += "\\u0026"
+            case 0x2028: escaped += "\\u2028"
+            case 0x2029: escaped += "\\u2029"
+            default: escaped.unicodeScalars.append(scalar)
+            }
+        }
+        return escaped
     }
 
     static func uniqueTokenPrefix(base: String, in text: String) -> String {

@@ -54,7 +54,7 @@ public final class CopyButtonFeedbackController {
     private weak var button: NSButton?
     private let defaultTitle: String
     private let copiedTitle: String
-    nonisolated(unsafe) private var resetWorkItem: DispatchWorkItem?
+    private var resetTask: Task<Void, Never>?
 
     public init(
         button: NSButton,
@@ -68,24 +68,23 @@ public final class CopyButtonFeedbackController {
     }
 
     deinit {
-        resetWorkItem?.cancel()
+        resetTask?.cancel()
     }
 
     public func triggerCopiedFeedback() {
-        resetWorkItem?.cancel()
+        resetTask?.cancel()
         button?.title = copiedTitle
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+        resetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
             self.button?.title = self.defaultTitle
-            self.resetWorkItem = nil
+            self.resetTask = nil
         }
-        resetWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
     }
 
     public func reset() {
-        resetWorkItem?.cancel()
-        resetWorkItem = nil
+        resetTask?.cancel()
+        resetTask = nil
         button?.title = defaultTitle
     }
 }

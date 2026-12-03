@@ -5,6 +5,7 @@
 
 import Darwin
 import Foundation
+import PreviewCore
 import Testing
 
 @Suite("Structured Data, TSV, and SQLite Engines")
@@ -136,6 +137,96 @@ struct DataEnginesTests {
             #expect(bigText.utf8.count <= 32 * 1024 + 4)
         } else {
             Issue.record("Expected truncated text cell")
+        }
+    }
+
+    @Test("CSVParser handles CRLF, multiline quoted fields, and unclosed trailing quotes")
+    func csvEdgeCases() {
+        let crlfMultiline = "id,note\r\n1,\"line1\r\nline2\"\r\n2,\"unclosed"
+        let table = CSVParser.parse(text: crlfMultiline, delimiter: ",", firstRowIsHeader: true, maxRows: 10)
+        #expect(table.headers == ["id", "note"])
+        #expect(table.rows.count == 2)
+        #expect(table.rows[0] == ["1", "line1\r\nline2"])
+        #expect(table.rows[1] == ["2", "unclosed"])
+    }
+
+    @Test("StructuredDataNode prewarm materializes tree up to requested depth")
+    func structuredDataPrewarm() throws {
+        let nestedData = Data(#"{"a": {"b": {"c": 1}}, "x": [10, 20]}"#.utf8)
+        let root = try StructuredDataNode.parseJSON(data: nestedData)
+        root.prewarm(depth: 2, maxNodes: 50)
+        #expect(root.children.first { $0.key == "a" }?.children.first?.key == "b")
+    }
+
+    @Test("SQLiteReader supports WAL in read-only dirs, quoted names, views, truncation, and cancellation")
+    func sqliteWalQuotedViewsAndCancellation() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PreviewPlusSQLiteEdge-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tempDir.path)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let dbURL = tempDir.appendingPathComponent("wal.sqlite")
+        let handle = dlopen("/usr/lib/libsqlite3.dylib", RTLD_LAZY | RTLD_LOCAL)
+        let dylib = try #require(handle)
+        defer { dlclose(dylib) }
+
+        typealias OpenFn = @convention(c) (UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>?) -> CInt
+        typealias ExecFn = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> CInt
+        typealias CloseFn = @convention(c) (OpaquePointer?) -> CInt
+
+        let openFn = unsafeBitCast(dlsym(dylib, "sqlite3_open"), to: OpenFn.self)
+        let execFn = unsafeBitCast(dlsym(dylib, "sqlite3_exec"), to: ExecFn.self)
+        let closeFn = unsafeBitCast(dlsym(dylib, "sqlite3_close"), to: CloseFn.self)
+
+        var db: OpaquePointer?
+        #expect(dbURL.path.withCString { openFn($0, &db) } == 0)
+        let conn = try #require(db)
+        let setupSQL = """
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE "my ""weird"" table" (id INTEGER PRIMARY KEY, val TEXT);
+        INSERT INTO "my ""weird"" table" VALUES (1, 'one'), (2, 'two'), (3, 'three');
+        CREATE VIEW slow_view AS
+        WITH RECURSIVE cnt(x) AS (
+            SELECT 1
+            UNION ALL
+            SELECT x + 1 FROM cnt WHERE x < 50000000
+        )
+        SELECT COUNT(*) AS total FROM cnt;
+        CREATE VIEW fast_view AS SELECT id, val FROM "my ""weird"" table";
+        """
+        #expect(setupSQL.withCString { execFn(conn, $0, nil, nil, nil) } == 0)
+        #expect(closeFn(conn) == 0)
+
+        // Read-only directory forces immutable fallback for WAL databases
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: tempDir.path)
+        let (tables, initialQuery, initialError) = try SQLiteReader.inspectDatabase(at: dbURL, maxRows: 2)
+        #expect(initialError == nil)
+        #expect(tables.contains(where: { $0.name == #"my "weird" table"# && $0.kind == "table" }))
+        #expect(tables.contains(where: { $0.name == "fast_view" && $0.kind == "view" }))
+        #expect(initialQuery?.isTruncated == true)
+        #expect(initialQuery?.rows.count == 2)
+
+        let viewResult = try SQLiteReader.previewTable(named: "fast_view", at: dbURL, maxRows: 10)
+        #expect(viewResult.rows.count == 3)
+        #expect(!viewResult.isTruncated)
+
+        // Verify query cancellation interrupts a heavy recursive CTE quickly
+        let start = CFAbsoluteTimeGetCurrent()
+        let task = Task {
+            try await BackgroundWork.run(priority: .userInitiated) {
+                try SQLiteReader.previewTable(named: "slow_view", at: dbURL, maxRows: 10)
+            }
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        task.cancel()
+        do {
+            _ = try await task.value
+            Issue.record("Expected cancelled SQLite query to throw CancellationError")
+        } catch is CancellationError {
+            #expect(CFAbsoluteTimeGetCurrent() - start < 2.0)
         }
     }
 

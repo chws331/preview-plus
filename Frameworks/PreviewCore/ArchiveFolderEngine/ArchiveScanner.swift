@@ -59,7 +59,8 @@ public enum ArchiveScanner {
     private static let directoryFileType: mode_t = 0o040000
     private static let readBlockSize = 65_536
     private static let maxRawStreamMeasureBytes = 4 * 1024 * 1024
-    private static let maxContainerSkipBytes: Int64 = 256 * 1024 * 1024
+    public static let defaultMaxContainerSkipBytes: Int64 = 256 * 1024 * 1024
+    private static let maxEntryPathBytes = 4_096
 
     private struct LibArchiveSymbols: @unchecked Sendable {
         let readNew: @convention(c) () -> OpaquePointer?
@@ -163,7 +164,11 @@ public enum ArchiveScanner {
 
     private static let lib = LibArchiveSymbols.load()
 
-    public static func scan(url: URL, format: PreviewArchiveFormat) throws -> ArchiveScanResult {
+    public static func scan(
+        url: URL,
+        format: PreviewArchiveFormat,
+        maxContainerSkipBytes: Int64 = defaultMaxContainerSkipBytes
+    ) throws -> ArchiveScanResult {
         guard let lib else {
             throw ArchiveScanError.libraryUnavailable
         }
@@ -181,6 +186,7 @@ public enum ArchiveScanner {
                     url: url,
                     format: format,
                     archiveFileSize: archiveFileSize,
+                    maxContainerSkipBytes: maxContainerSkipBytes,
                     lib: lib
                 )
                 if !containerResult.rawEntries.isEmpty {
@@ -204,6 +210,7 @@ public enum ArchiveScanner {
             url: url,
             format: format,
             archiveFileSize: archiveFileSize,
+            maxContainerSkipBytes: maxContainerSkipBytes,
             lib: lib
         )
     }
@@ -212,6 +219,7 @@ public enum ArchiveScanner {
         url: URL,
         format: PreviewArchiveFormat,
         archiveFileSize: Int64,
+        maxContainerSkipBytes: Int64,
         lib: LibArchiveSymbols
     ) throws -> ArchiveScanResult {
         guard let archive = lib.readNew() else {
@@ -232,20 +240,21 @@ public enum ArchiveScanner {
         var entries: [ArchiveRawEntry] = []
         var isTruncated = false
         var cumulativeSkippedBytes: Int64 = 0
-        let usesStreamingDecompressionSkip: Bool
+        let formatUsesStreamingSkip: Bool
         switch format {
         case .tarGzip, .tarBzip2, .tarXZ, .tarLZMA, .tarLzip, .tarCompress,
              .gzip, .bzip2, .xz, .lzma, .lzip, .compress, .rpm:
-            usesStreamingDecompressionSkip = true
+            formatUsesStreamingSkip = true
         case .zip, .ipa, .apk, .aab, .jar, .war, .ear, .whl, .vsix, .xpi, .crx, .nupkg,
              .rar, .sevenZip, .tar, .pkg, .xar, .iso, .deb, .cab, .cpio, .lha:
-            usesStreamingDecompressionSkip = false
+            formatUsesStreamingSkip = false
         }
 
+        var usesStreamingDecompressionSkip = formatUsesStreamingSkip || ((lib.filterCode?(archive, 0) ?? 0) != 0)
         var skipBuffer = usesStreamingDecompressionSkip ? [UInt8](repeating: 0, count: readBlockSize) : []
 
         while true {
-            try Task.checkCancellation()
+            try BackgroundWork.checkCancellation()
 
             var entryPtr: OpaquePointer?
             let status = lib.nextHeader(archive, &entryPtr)
@@ -260,6 +269,10 @@ public enum ArchiveScanner {
                 break
             }
 
+            if !usesStreamingDecompressionSkip, (lib.filterCode?(archive, 0) ?? 0) != 0 {
+                usesStreamingDecompressionSkip = true
+            }
+
             guard let entry = entryPtr else { continue }
 
             if entries.count >= ArchiveTreeBuilder.maximumEntries {
@@ -270,11 +283,10 @@ public enum ArchiveScanner {
             let entrySizeIsSet = lib.entrySizeIsSet(entry) != 0
             let rawEntrySize = entrySizeIsSet ? max(0, lib.entrySize(entry)) : 0
             let fileType = lib.entryFiletype(entry) & fileTypeMask
-            var isDirEntry = fileType == directoryFileType
+            let isExplicitDirectory = fileType == directoryFileType
 
             if let path = decodeEntryPath(entry, lib: lib), !path.isEmpty {
-                let isDir = isDirEntry || path.hasSuffix("/") || path.hasSuffix("\\")
-                isDirEntry = isDir
+                let isDir = isExplicitDirectory || path.hasSuffix("/") || path.hasSuffix("\\")
                 let uncompressedSize: Int64? = entrySizeIsSet
                     ? rawEntrySize
                     : (isDir ? nil : 0)
@@ -293,12 +305,15 @@ public enum ArchiveScanner {
             }
 
             if usesStreamingDecompressionSkip {
-                if isDirEntry || (entrySizeIsSet && rawEntrySize == 0) {
+                if entrySizeIsSet && rawEntrySize == 0 {
                     continue
                 }
                 if entrySizeIsSet, rawEntrySize > maxContainerSkipBytes - cumulativeSkippedBytes {
                     isTruncated = true
                     break
+                }
+                if skipBuffer.isEmpty {
+                    skipBuffer = [UInt8](repeating: 0, count: readBlockSize)
                 }
                 let budgetRemaining = maxContainerSkipBytes - cumulativeSkippedBytes
                 let skipResult = try skipEntryData(
@@ -336,7 +351,7 @@ public enum ArchiveScanner {
     ) throws -> (skippedBytes: Int64, shouldStop: Bool) {
         var skipped: Int64 = 0
         while true {
-            try Task.checkCancellation()
+            try BackgroundWork.checkCancellation()
             let bytesRead = buffer.withUnsafeMutableBytes { rawBuffer in
                 lib.readData(archive, rawBuffer.baseAddress, rawBuffer.count)
             }
@@ -431,7 +446,7 @@ public enum ArchiveScanner {
         var total: Int64 = 0
         var buffer = [UInt8](repeating: 0, count: readBlockSize)
         while true {
-            try Task.checkCancellation()
+            try BackgroundWork.checkCancellation()
             let bytesRead = buffer.withUnsafeMutableBytes { rawBuffer in
                 lib.readData(archive, rawBuffer.baseAddress, rawBuffer.count)
             }
@@ -452,14 +467,19 @@ public enum ArchiveScanner {
         _ entry: OpaquePointer,
         lib: LibArchiveSymbols
     ) -> String? {
-        if let utf8Ptr = lib.entryPathnameUTF8(entry),
-           let str = String(validatingCString: utf8Ptr),
-           !str.isEmpty {
-            return str.precomposedStringWithCanonicalMapping
+        if let utf8Ptr = lib.entryPathnameUTF8(entry) {
+            let length = strnlen(utf8Ptr, maxEntryPathBytes)
+            if length > 0 {
+                let data = Data(bytes: utf8Ptr, count: length)
+                let decoded = BoundedFileReader.decodeUTF8Prefix(from: data, isTruncated: length == maxEntryPathBytes)
+                if !decoded.isEmpty {
+                    return decoded.precomposedStringWithCanonicalMapping
+                }
+            }
         }
 
         if let rawPtr = lib.entryPathname(entry) {
-            let length = strlen(rawPtr)
+            let length = strnlen(rawPtr, maxEntryPathBytes)
             if length > 0 {
                 let data = Data(bytes: rawPtr, count: length)
                 if let utf8 = String(data: data, encoding: .utf8), !utf8.isEmpty {
@@ -482,14 +502,13 @@ public enum ArchiveScanner {
            let widePtr = wideFn(entry) {
             var scalars = String.UnicodeScalarView()
             var index = 0
-            while true {
+            while index < maxEntryPathBytes {
                 let raw = widePtr[index]
                 if raw == 0 { break }
                 if let scalar = UnicodeScalar(UInt32(bitPattern: raw)) {
                     scalars.append(scalar)
                 }
                 index += 1
-                if index > 4_096 { break }
             }
             let decoded = String(scalars)
             if !decoded.isEmpty {
@@ -498,7 +517,7 @@ public enum ArchiveScanner {
         }
 
         if let rawPtr = lib.entryPathname(entry) {
-            let length = strlen(rawPtr)
+            let length = strnlen(rawPtr, maxEntryPathBytes)
             if length > 0 {
                 let data = Data(bytes: rawPtr, count: length)
                 if let latin1 = String(data: data, encoding: .isoLatin1), !latin1.isEmpty {

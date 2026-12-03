@@ -52,7 +52,7 @@ public enum DirectoryScanner {
         nodes.reserveCapacity(urls.count)
 
         for itemURL in urls {
-            try Task.checkCancellation()
+            try BackgroundWork.checkCancellation()
 
             let values = try? itemURL.resourceValues(forKeys: listingResourceKeys)
             let name = values?.name ?? itemURL.lastPathComponent
@@ -143,7 +143,7 @@ public enum DirectoryScanner {
         of directoryURL: URL,
         maxVisitedItems: Int = maximumSizingItemsPerDirectory
     ) -> Int64? {
-        guard !Task.isCancelled else { return nil }
+        guard !BackgroundWork.isCancelled else { return nil }
         guard let enumerator = FileManager.default.enumerator(
             at: directoryURL,
             includingPropertiesForKeys: Array(sizingResourceKeys),
@@ -157,7 +157,7 @@ public enum DirectoryScanner {
 
         for case let fileURL as URL in enumerator {
             visited += 1
-            if visited & 127 == 0, Task.isCancelled {
+            if visited & 127 == 0, BackgroundWork.isCancelled {
                 return nil
             }
             if visited > maxVisitedItems {
@@ -179,6 +179,6 @@ public enum DirectoryScanner {
             }
         }
 
-        return Task.isCancelled ? nil : totalBytes
+        return BackgroundWork.isCancelled ? nil : totalBytes
     }
 }

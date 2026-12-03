@@ -7,6 +7,7 @@
 
 import Darwin
 import Foundation
+import os
 import PreviewCore
 
 enum SQLiteCellValue: Equatable, Sendable {
@@ -88,7 +89,7 @@ enum SQLiteReader {
 
     private static let sqliteOpenReadonly: CInt = 0x0000_0001
     private static let sqliteOpenURI: CInt = 0x0000_0040
-    private static let sqliteOpenNoMutex: CInt = 0x0000_8000
+    private static let sqliteOpenFullMutex: CInt = 0x0001_0000
 
     private static let sqliteInteger: CInt = 1
     private static let sqliteFloat: CInt = 2
@@ -99,6 +100,7 @@ enum SQLiteReader {
     private static let maxTextCellBytes = 32 * 1024
     private static let maxQuickRowCountTables = 50
     private static let maxQuickRowCountLimit = 10_000
+    private static let maxTotalQuickRowCountBudget = 50_000
 
     private struct LibSQLiteSymbols: @unchecked Sendable {
         let openV2: @convention(c) (UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>?, CInt, UnsafePointer<CChar>?) -> CInt
@@ -115,6 +117,7 @@ enum SQLiteReader {
         let columnBytes: @convention(c) (OpaquePointer?, CInt) -> CInt
         let errmsg: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>?
         let errcode: (@convention(c) (OpaquePointer?) -> CInt)?
+        let interrupt: (@convention(c) (OpaquePointer?) -> Void)?
 
         static func load() -> Self? {
             guard let handle = dlopen("/usr/lib/libsqlite3.dylib", RTLD_LAZY | RTLD_LOCAL) else {
@@ -145,6 +148,7 @@ enum SQLiteReader {
             }
 
             let errcode = sym("sqlite3_errcode", as: (@convention(c) (OpaquePointer?) -> CInt).self)
+            let interrupt = sym("sqlite3_interrupt", as: (@convention(c) (OpaquePointer?) -> Void).self)
 
             return Self(
                 openV2: openV2,
@@ -160,7 +164,8 @@ enum SQLiteReader {
                 columnText: columnText,
                 columnBytes: columnBytes,
                 errmsg: errmsg,
-                errcode: errcode
+                errcode: errcode,
+                interrupt: interrupt
             )
         }
     }
@@ -204,18 +209,26 @@ enum SQLiteReader {
         """
         let result = try execute(sql: sql, db: db, lib: lib, maxRows: 500)
         let shouldCountRows = result.rows.count <= maxQuickRowCountTables
+        var remainingRowCountBudget = maxTotalQuickRowCountBudget
         var tables: [SQLiteTableInfo] = []
         tables.reserveCapacity(result.rows.count)
         for row in result.rows {
-            try Task.checkCancellation()
+            try BackgroundWork.checkCancellation()
             guard row.count >= 3,
                   case .text(let name) = row[0],
                   case .text(let kind) = row[1] else { continue }
             let ddl: String?
             if case .text(let s) = row[2] { ddl = s } else { ddl = nil }
-            let rowCount = (shouldCountRows && kind == "table")
-                ? quickRowCount(tableName: name, db: db, lib: lib)
-                : nil
+            let rowCount: Int?
+            if shouldCountRows && kind == "table" && remainingRowCountBudget > 0 {
+                let limit = min(maxQuickRowCountLimit, remainingRowCountBudget)
+                let counted = quickRowCount(tableName: name, db: db, lib: lib, limit: limit)
+                try BackgroundWork.checkCancellation()
+                remainingRowCountBudget = max(0, remainingRowCountBudget - (counted ?? (limit + 1)))
+                rowCount = counted
+            } else {
+                rowCount = nil
+            }
             tables.append(SQLiteTableInfo(name: name, kind: kind, sql: ddl, rowCount: rowCount))
         }
         return tables
@@ -245,17 +258,25 @@ enum SQLiteReader {
         [sqliteBusy, sqliteLocked, sqliteReadonly, sqliteIOErr, sqliteCantOpen].contains(status)
     }
 
-    private static func enforceQueryOnly(db: OpaquePointer, lib: LibSQLiteSymbols) {
+    private static func executePragma(_ sql: String, db: OpaquePointer, lib: LibSQLiteSymbols) {
         var stmt: OpaquePointer?
-        let sql = "PRAGMA query_only = ON"
         if sql.withCString({ lib.prepareV2(db, $0, -1, &stmt, nil) }) == sqliteOK, let stmt {
             _ = lib.step(stmt)
             _ = lib.finalize(stmt)
         }
     }
 
+    private static func enforceReadOnlySafety(db: OpaquePointer, lib: LibSQLiteSymbols) {
+        executePragma("PRAGMA query_only = ON", db: db, lib: lib)
+        executePragma("PRAGMA trusted_schema = OFF", db: db, lib: lib)
+    }
+
     private struct RetryableSQLiteError: Error {
         let underlying: SQLiteReaderError
+    }
+
+    private struct SendableDBHandle: @unchecked Sendable {
+        var pointer: OpaquePointer?
     }
 
     private static func runWithInterrupt<T>(
@@ -264,11 +285,23 @@ enum SQLiteReader {
         allowImmutableRetry: Bool,
         operation: (OpaquePointer) throws -> T
     ) throws -> T {
-        defer { _ = lib.closeV2(connHandle) }
-        enforceQueryOnly(db: connHandle, lib: lib)
-        try Task.checkCancellation()
+        let handleLock = OSAllocatedUnfairLock(initialState: SendableDBHandle(pointer: connHandle))
+        defer {
+            handleLock.withLock { $0.pointer = nil }
+            _ = lib.closeV2(connHandle)
+        }
+        enforceReadOnlySafety(db: connHandle, lib: lib)
+        try BackgroundWork.checkCancellation()
         do {
-            return try operation(connHandle)
+            return try BackgroundWork.withCancellationHandler {
+                try operation(connHandle)
+            } onCancel: {
+                handleLock.withLock { state in
+                    if let db = state.pointer {
+                        lib.interrupt?(db)
+                    }
+                }
+            }
         } catch let error as SQLiteReaderError {
             if allowImmutableRetry,
                let code = lib.errcode?(connHandle),
@@ -285,7 +318,7 @@ enum SQLiteReader {
         operation: (OpaquePointer) throws -> T
     ) throws -> T {
         var db: OpaquePointer?
-        let directFlags = sqliteOpenReadonly | sqliteOpenNoMutex
+        let directFlags = sqliteOpenReadonly | sqliteOpenFullMutex
         let directStatus = url.path.withCString { cPath in
             lib.openV2(cPath, &db, directFlags, nil)
         }
@@ -314,7 +347,7 @@ enum SQLiteReader {
         var immutableDB: OpaquePointer?
         let escapedPath = url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? url.path
         let uri = "file:\(escapedPath)?mode=ro&immutable=1"
-        let uriFlags = sqliteOpenReadonly | sqliteOpenURI | sqliteOpenNoMutex
+        let uriFlags = sqliteOpenReadonly | sqliteOpenURI | sqliteOpenFullMutex
         let uriStatus = uri.withCString { cURI in
             lib.openV2(cURI, &immutableDB, uriFlags, nil)
         }
@@ -331,13 +364,18 @@ enum SQLiteReader {
         )
     }
 
-    private static func quickRowCount(tableName: String, db: OpaquePointer, lib: LibSQLiteSymbols) -> Int? {
-        let probeLimit = maxQuickRowCountLimit + 1
+    private static func quickRowCount(
+        tableName: String,
+        db: OpaquePointer,
+        lib: LibSQLiteSymbols,
+        limit: Int
+    ) -> Int? {
+        let probeLimit = limit + 1
         let sql = "SELECT COUNT(*) FROM (SELECT 1 FROM \(quoteIdentifier(tableName)) LIMIT \(probeLimit))"
         guard let result = try? execute(sql: sql, db: db, lib: lib, maxRows: 1),
               let first = result.rows.first?.first,
               case .integer(let count) = first,
-              count <= Int64(maxQuickRowCountLimit) else {
+              count <= Int64(limit) else {
             return nil
         }
         return Int(count)
@@ -355,7 +393,7 @@ enum SQLiteReader {
         }
         guard prepStatus == sqliteOK, let statement = stmt else {
             let code = lib.errcode?(db) ?? prepStatus
-            if code == sqliteInterruptCode || Task.isCancelled {
+            if code == sqliteInterruptCode || BackgroundWork.isCancelled {
                 throw CancellationError()
             }
             let msg = lib.errmsg(db).map { String(cString: $0) } ?? ""
@@ -375,14 +413,14 @@ enum SQLiteReader {
         var isTruncated = false
 
         while true {
-            try Task.checkCancellation()
+            try BackgroundWork.checkCancellation()
             let stepStatus = lib.step(statement)
             if stepStatus == sqliteDone {
                 break
             }
             if stepStatus != sqliteRow {
                 let code = lib.errcode?(db) ?? stepStatus
-                if code == sqliteInterruptCode || Task.isCancelled {
+                if code == sqliteInterruptCode || BackgroundWork.isCancelled {
                     throw CancellationError()
                 }
                 let msg = lib.errmsg(db).map { String(cString: $0) } ?? ""

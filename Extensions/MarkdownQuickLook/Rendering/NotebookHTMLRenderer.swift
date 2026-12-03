@@ -326,7 +326,7 @@ nonisolated enum NotebookHTMLRenderer {
             }
         }
 
-        if let textRaw = data["text/plain"] {
+        if let textRaw = data["text/plain"] ?? data["text"] {
             let text = boundedText(stripANSI(joinTextField(textRaw)))
             if !text.isEmpty {
                 return "<pre class=\"nb-output-text\" data-mdp-plain-output=\"1\"><code data-hljs-done=\"1\">\(MarkdownHTML.htmlEscape(text))</code></pre>"
@@ -368,9 +368,14 @@ nonisolated enum NotebookHTMLRenderer {
                 guard isValidBase64(cleaned), cleaned.utf8.count <= remainingImageBytes else {
                     continue
                 }
-                remainingImageBytes -= cleaned.utf8.count
                 let dataURI = "data:\(mime);base64,\(cleaned)"
-                result = result.replacingOccurrences(of: target, with: dataURI)
+                result = replaceBoundedOccurrences(
+                    of: target,
+                    with: dataURI,
+                    in: result,
+                    unitByteCost: cleaned.utf8.count,
+                    remainingImageBytes: &remainingImageBytes
+                )
                 replaced = true
                 break
             }
@@ -380,13 +385,45 @@ nonisolated enum NotebookHTMLRenderer {
                 if !svgText.isEmpty,
                    let svgData = svgText.data(using: .utf8),
                    svgData.count <= remainingImageBytes {
-                    remainingImageBytes -= svgData.count
                     let dataURI = "data:image/svg+xml;base64,\(svgData.base64EncodedString())"
-                    result = result.replacingOccurrences(of: target, with: dataURI)
+                    result = replaceBoundedOccurrences(
+                        of: target,
+                        with: dataURI,
+                        in: result,
+                        unitByteCost: svgData.count,
+                        remainingImageBytes: &remainingImageBytes
+                    )
                 }
             }
         }
         return result
+    }
+
+    private static func replaceBoundedOccurrences(
+        of target: String,
+        with replacement: String,
+        in source: String,
+        unitByteCost: Int,
+        remainingImageBytes: inout Int
+    ) -> String {
+        guard unitByteCost <= remainingImageBytes, source.contains(target) else {
+            return source
+        }
+        var output = ""
+        output.reserveCapacity(source.count)
+        var cursor = source.startIndex
+        while let match = source.range(of: target, range: cursor..<source.endIndex) {
+            output.append(contentsOf: source[cursor..<match.lowerBound])
+            if unitByteCost <= remainingImageBytes {
+                remainingImageBytes -= unitByteCost
+                output.append(replacement)
+            } else {
+                output.append(contentsOf: source[match])
+            }
+            cursor = match.upperBound
+        }
+        output.append(contentsOf: source[cursor...])
+        return output
     }
 
     private static func joinTextField(_ value: Any?) -> String {
@@ -403,11 +440,14 @@ nonisolated enum NotebookHTMLRenderer {
     }
 
     private static func executionPromptLabel(for value: Any?) -> String {
+        if let num = value as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return "In [ ]:"
+            }
+            return "In [\(num.intValue)]:"
+        }
         if let num = value as? Int {
             return "In [\(num)]:"
-        }
-        if let num = value as? NSNumber {
-            return "In [\(num.intValue)]:"
         }
         return "In [ ]:"
     }

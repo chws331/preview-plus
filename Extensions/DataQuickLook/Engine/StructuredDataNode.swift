@@ -7,6 +7,7 @@
 
 import Foundation
 import PreviewCore
+import Security
 
 enum StructuredValueKind: String, Equatable, Sendable {
     case object
@@ -82,6 +83,26 @@ final class StructuredDataNode: @unchecked Sendable {
         let built = Self.buildChildren(from: rawContainer, parentPath: keyPath)
         materializedChildren = built
         return built
+    }
+
+    func prewarm(depth: Int, maxNodes: Int) {
+        guard depth > 0, maxNodes > 0, isExpandable else { return }
+        var queue: [(node: StructuredDataNode, level: Int)] = [(self, 0)]
+        var index = 0
+        var remainingBudget = maxNodes
+        while index < queue.count, remainingBudget > 0 {
+            let (node, level) = queue[index]
+            index += 1
+            guard level < depth, node.isExpandable else { continue }
+            let loadedChildren = node.children
+            for child in loadedChildren where child.isExpandable {
+                remainingBudget -= 1
+                if level + 1 < depth && remainingBudget > 0 {
+                    queue.append((child, level + 1))
+                }
+                if remainingBudget <= 0 { break }
+            }
+        }
     }
 
     init(key: String, keyPath: String, value: Any) {
@@ -278,7 +299,35 @@ final class StructuredDataNode: @unchecked Sendable {
         return StructuredDataNode(key: "root", keyPath: "$", value: plist)
     }
 
+    private static func decodeCMSPayload(from data: Data) -> Data? {
+        var decoder: CMSDecoder?
+        guard CMSDecoderCreate(&decoder) == errSecSuccess, let decoder else {
+            return nil
+        }
+        let updateStatus = data.withUnsafeBytes { rawBuffer -> OSStatus in
+            guard let baseAddress = rawBuffer.baseAddress, rawBuffer.count > 0 else {
+                return errSecParam
+            }
+            return CMSDecoderUpdateMessage(decoder, baseAddress, rawBuffer.count)
+        }
+        guard updateStatus == errSecSuccess,
+              CMSDecoderFinalizeMessage(decoder) == errSecSuccess else {
+            return nil
+        }
+        var content: CFData?
+        guard CMSDecoderCopyContent(decoder, &content) == errSecSuccess,
+              let content else {
+            return nil
+        }
+        return content as Data
+    }
+
     static func parseProvisioningProfile(data: Data) throws -> StructuredDataNode {
+        if let cmsPayload = decodeCMSPayload(from: data),
+           let plist = try? PropertyListSerialization.propertyList(from: cmsPayload, options: [], format: nil) {
+            return StructuredDataNode(key: "root", keyPath: "$", value: plist)
+        }
+
         if let direct = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
             return StructuredDataNode(key: "root", keyPath: "$", value: direct)
         }

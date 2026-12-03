@@ -119,7 +119,7 @@ final class LineNumberRulerView: NSRulerView {
         let glyphRange = layoutManager.glyphRange(forBoundingRect: containerVisibleRect, in: textContainer)
         guard glyphRange.length > 0 else { return }
 
-        let nsString = textView.string as NSString
+        guard let nsString = textView.textStorage?.mutableString else { return }
         let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
 
         let startIndex = nsString.lineRange(for: NSRange(location: charRange.location, length: 0)).location
@@ -132,13 +132,14 @@ final class LineNumberRulerView: NSRulerView {
 
         var index = startIndex
         let maxIndex = NSMaxRange(charRange)
+        let glyphCount = layoutManager.numberOfGlyphs
         while index <= maxIndex && index < nsString.length {
             let lineRange = nsString.lineRange(for: NSRange(location: index, length: 0))
-            let lineGlyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
-            if lineGlyphRange.length > 0 {
+            let glyphIndex = layoutManager.glyphIndexForCharacter(at: lineRange.location)
+            if glyphIndex < glyphCount {
                 var effectiveRange = NSRange()
                 let lineRect = layoutManager.lineFragmentRect(
-                    forGlyphAt: lineGlyphRange.location,
+                    forGlyphAt: glyphIndex,
                     effectiveRange: &effectiveRange,
                     withoutAdditionalLayout: false
                 )

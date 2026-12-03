@@ -231,6 +231,13 @@ nonisolated enum MarkdownHTML {
         return longest
     }
 
+    static func makeCSPNonce() -> String {
+        var rng = SystemRandomNumberGenerator()
+        let hi = rng.next()
+        let lo = rng.next()
+        return String(format: "%016llx%016llx", hi, lo)
+    }
+
     static func wrapDocument(
         bodyHTML: String,
         source: String? = nil,
@@ -288,11 +295,12 @@ nonisolated enum MarkdownHTML {
                 .replacingOccurrences(of: "\"", with: "&quot;")
             return "<base href=\"\(escaped)\">"
         } ?? ""
-        let sanitizerBlock = dompurifyBlock
-        let mathBlock = containsMath ? katexHead : VendorEmission()
-        let mermaidBlock = containsMermaid ? mermaidScript : VendorEmission()
-        let highlightBlock = containsCode ? highlightHead : VendorEmission()
-        let earlyPopulate = "<script>window.MdPreview && MdPreview.populateNow && MdPreview.populateNow();</script>"
+        let cspNonce = makeCSPNonce()
+        let sanitizerBlock = dompurifyScriptTag(nonce: cspNonce)
+        let mathBlock = containsMath ? katexHead(nonce: cspNonce) : VendorEmission()
+        let mermaidBlock = containsMermaid ? mermaidScript(nonce: cspNonce) : VendorEmission()
+        let highlightBlock = containsCode ? highlightHead(nonce: cspNonce) : VendorEmission()
+        let earlyPopulate = "<script nonce=\"\(cspNonce)\">window.MdPreview && MdPreview.populateNow && MdPreview.populateNow();</script>"
         let bodyParts = [earlyPopulate, mathBlock.body, mermaidBlock.body, highlightBlock.body]
             .filter { !$0.isEmpty }
         let bodyScripts = bodyParts.isEmpty ? "" : "\n" + bodyParts.joined(separator: "\n")
@@ -300,7 +308,7 @@ nonisolated enum MarkdownHTML {
         let sourceBlock: String
         if let source {
             sourceBlock = """
-            <script>window.MdPreview = window.MdPreview || {}; window.MdPreview.source = \(jsonSafeScriptLiteral(source));</script>
+            <script nonce="\(cspNonce)">window.MdPreview = window.MdPreview || {}; window.MdPreview.source = \(jsonSafeScriptLiteral(source));</script>
             """
         } else {
             sourceBlock = ""
@@ -316,7 +324,7 @@ nonisolated enum MarkdownHTML {
         <html\(colorSchemeAttribute)>
         <head>
         <meta charset="UTF-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:;">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-\(cspNonce)'; font-src data:;">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         \(baseTag)
         <style>\(stylesheet)</style>
@@ -328,7 +336,7 @@ nonisolated enum MarkdownHTML {
         \(textAlignment.styleBlock)
         \(extraStyleBlock)
         \(sanitizerBlock)
-        \(hostBridgeScript)
+        \(hostBridgeScriptTag(nonce: cspNonce))
         \(sourceBlock)
         \(mathBlock.head)
         \(mermaidBlock.head)

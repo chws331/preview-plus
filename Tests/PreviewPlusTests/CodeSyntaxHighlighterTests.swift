@@ -346,5 +346,43 @@ struct CodeSyntaxHighlighterTests {
             tabWidth: 4
         )
         #expect(CFAbsoluteTimeGetCurrent() - start < 1.0)
+
+        // Pathological key-value dash lines must not trigger quadratic kvKeyRegex backtracking
+        let dashRun = String(repeating: "-", count: 50_000)
+        let spacedDashes = String(repeating: "- ", count: 25_000)
+        let kvStart = CFAbsoluteTimeGetCurrent()
+        _ = CodeSyntaxHighlighter.highlight(
+            source: dashRun + "\n" + spacedDashes,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "yaml"),
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        _ = CodeSyntaxHighlighter.highlight(
+            source: dashRun + "\n" + spacedDashes,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "ini"),
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        #expect(CFAbsoluteTimeGetCurrent() - kvStart < 0.5)
+
+        let yamlListItem = "- host: localhost\n"
+        let yamlListResult = CodeSyntaxHighlighter.highlight(
+            source: yamlListItem,
+            descriptor: CodeLanguageCatalog.descriptor(forLanguageID: "yaml"),
+            colorScheme: colorScheme,
+            fontSize: 13,
+            tabWidth: 4
+        )
+        let yamlListNS = yamlListResult.attributedString.string as NSString
+        let dashColor = yamlListResult.attributedString.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        let hostKeyColor = yamlListResult.attributedString.attribute(
+            .foregroundColor,
+            at: yamlListNS.range(of: "host").location,
+            effectiveRange: nil
+        ) as? NSColor
+        #expect(hostKeyColor != nil)
+        #expect(dashColor != hostKeyColor)
     }
 }
